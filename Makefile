@@ -207,3 +207,16 @@ fattest: $(FAT_TEST) $(IMAGE)
 
 clean:
 	rm -rf $(BUILD)
+
+# Full-system shell regression: runs on a temporary copy of the disk image.
+QEMU ?= qemu-system-i386
+$(BUILD)/tests/spawn_%.elf: $(BUILD)/tests/spawn_%.o $(BUILD)/asm/programs/start.o programs/user.ld
+	$(LD) -m elf_i386 -nostdlib -T programs/user.ld -o $@ $(BUILD)/asm/programs/start.o $<
+
+$(BUILD)/tests/spawn_%.o: tests/spawn_%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+.PHONY: shelltest
+shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf
+	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf

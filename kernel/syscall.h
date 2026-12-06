@@ -40,7 +40,8 @@
 #define SYS_KCLEAR  11  /* -> video_clear(): очистить экран */
 #define SYS_KGETC   12  /* -> kbd_getc(): прочитать символ */
 #define SYS_KREADDIR 13 /* -> kreaddir(): прочитать запись каталога */
-#define SYS_MAX     14
+#define SYS_KSPAWN  14  /* synchronous child, returns its exit status */
+#define SYS_MAX     15
 
 /* --- Сторона Ring 0 (вызывает kmain) --- */
 
@@ -94,6 +95,9 @@ static inline int32_t sys_execve(const char *path, char *const argv[],
                                  char *const envp[])
 { return syscall5(SYS_KEXECVE, (uint32_t)path, (uint32_t)argv,
                   (uint32_t)envp, 0, 0); }
+
+static inline int32_t sys_spawn(const char *path, char *const argv[])
+{ return syscall5(SYS_KSPAWN, (uint32_t)path, (uint32_t)argv, 0, 0, 0); }
 
 static inline void *sys_kalloc(void)
 { return (void *)syscall5(SYS_KALLOC, 0, 0, 0, 0, 0); }

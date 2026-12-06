@@ -604,6 +604,7 @@ void kmain(void)
     if (mrc != FAT16_OK) {
         emit_dec("kmount failed, rc ", (uintptr_t)(int32_t)mrc, " - syscall demo skipped.");
     } else {
+        kexec_init();                   /* loader state before first exec */
         syscall_cpu_init();             /* GDT(user/TSS) + IDT[0x80] */
         paging_init();                  /* защита памяти: CR0.PG|WP */
         paging_map((uint32_t)(uintptr_t)user_region_start,
