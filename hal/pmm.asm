@@ -576,6 +576,14 @@ pmm_init:
     mov ebx, (KERNEL_STACK_TOP >> PAGE_SHIFT) - 1
     call pmm_mark_range
 
+%ifndef PMM_HOST_TEST
+    ; Fixed-address user ELF arena: it must never be handed out for
+    ; stacks, page tables or the temporary exec/snapshot buffers.
+    mov eax, 0x400000 >> PAGE_SHIFT
+    mov ebx, (0x800000 >> PAGE_SHIFT) - 1
+    call pmm_mark_range
+%endif
+
     ; c) страница 0 (IVT/BDA)
     xor eax, eax
     xor ebx, ebx
@@ -708,6 +716,14 @@ pmm_free:
     cmp ebx, (KERNEL_STACK_TOP >> PAGE_SHIFT) - 1
     jbe .done
 .stack_ok:
+%ifndef PMM_HOST_TEST
+    ; The fixed ELF arena is reserved even if a caller passes its address.
+    cmp ebx, 0x400000 >> PAGE_SHIFT
+    jb .arena_ok
+    cmp ebx, 0x800000 >> PAGE_SHIFT
+    jb .done
+.arena_ok:
+%endif
 
     push pmm_lock
     call spin_lock

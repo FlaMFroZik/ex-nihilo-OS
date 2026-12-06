@@ -1,5 +1,6 @@
 #include "kernel/syscall.h"
 #include "kernel/kapi.h"
+#include "kernel/exec.h"
 #include "hal/video.h"
 #include "hal/kbd.h"
 
@@ -25,6 +26,7 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
     case SYS_KPRINT:  kprint((const char *)a1); return 0;
     case SYS_KEXECVE: return kexecve((const char *)a1, (char *const *)a2,
                                      (char *const *)a3); /* успех — без возврата */
+    case SYS_KSPAWN: return kspawn((const char *)a1, (char *const *)a2);
     case SYS_KALLOC:  return (int32_t)kpmm_alloc();
     case SYS_KFREE:   kpmm_free((void *)a1); return 0;
     case SYS_KCLEAR:  syscall_clear_screen(); return 0;

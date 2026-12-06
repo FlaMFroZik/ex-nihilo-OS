@@ -27,6 +27,8 @@ RING0_STACK_TOP equ 0x8F000     ; внутри зарезервированно�
 global syscall_cpu_init
 global enter_usermode
 global exec_jump
+global spawn_exec
+extern kexecve
 global idt_set_gate
 global page_fault_entry
 extern syscall_dispatch
@@ -42,6 +44,7 @@ section .text
 ; syscall_cpu_init(void)
 ; ---------------------------------------------------------------
 syscall_cpu_init:
+    mov dword [spawn_active], 0
     ; --- TSS: обнулить, ESP0/SS0 = стек Ring 0 ---
     mov edi, tss
     mov ecx, 26                 ; 104 байта
@@ -213,6 +216,8 @@ page_fault_entry:
     ; fallthrough в общий возврат в ядро
 
 resume_kernel:
+    cmp dword [spawn_active], 0
+    jne spawn_resume
     mov esp, [saved_kernel_esp]
     mov ax, KERNEL_DS
     mov ds, ax
@@ -224,6 +229,42 @@ resume_kernel:
     pop edi
     pop ebp
     mov eax, [user_exit_code]
+    ret
+
+ ; Run the child on a separate ring-0 interrupt stack, keeping the
+ ; parent's syscall frame and C call stack intact. Nested spawn is rejected
+ ; by kspawn, but execve chains inside the child remain supported.
+spawn_exec:
+    push ebp
+    push edi
+    push esi
+    push ebx
+    mov [spawn_kernel_esp], esp
+    mov dword [spawn_active], 1
+    mov dword [tss + 4], spawn_stack_top
+    push dword 0                 ; envp
+    push dword [esp + 28]        ; argv (4 saved regs + envp)
+    push dword [esp + 28]        ; path (plus two pushed args)
+    call kexecve                 ; returns only on loader error
+    add esp, 12
+    jmp spawn_finish
+
+spawn_resume:
+    mov esp, [spawn_kernel_esp]
+    mov ax, KERNEL_DS
+    mov ds, ax
+    mov es, ax
+    mov fs, ax
+    mov gs, ax
+    mov eax, [user_exit_code]
+    and eax, 255
+spawn_finish:
+    mov dword [spawn_active], 0
+    mov dword [tss + 4], RING0_STACK_TOP
+    pop ebx
+    pop esi
+    pop edi
+    pop ebp
     ret
 
 ; ---------------------------------------------------------------
@@ -302,5 +343,10 @@ tss:                 resb 104
 idt:                 resb 256 * 8
 saved_kernel_esp:    resd 1
 user_exit_code:      resd 1
+spawn_active:        resd 1
+spawn_kernel_esp:    resd 1
+alignb 16
+spawn_stack:         resb 16384
+spawn_stack_top:
 
 section .note.GNU-stack noalloc noexec nowrite progbits
