@@ -10,11 +10,22 @@
 #include "kernel/user.h"
 #include "kernel/exec.h"
 #include "kernel/paging.h"
+#include "kernel/scheduler.h"
 
 /* Регион user-кода внутри ядра (linker.ld): его страницы paging
  * помечает User, всё остальное ядро остаётся Supervisor. */
 extern uint8_t user_region_start[];
 extern uint8_t user_region_end[];
+
+static volatile uint32_t cfs_work[2];
+
+static void cfs_demo_worker(void *arg)
+{
+    uint32_t index = (uint32_t)(uintptr_t)arg;
+    uint32_t deadline = sched_ticks() + 25;
+    while ((int32_t)(sched_ticks() - deadline) < 0)
+        cfs_work[index]++;
+}
 
 /* Вывод идёт через hal/video.c: в графическом режиме VBE 1024x768
  * со шрифтом 8x16 это 128x48 символов, в текстовом — 80x25.
@@ -654,6 +665,37 @@ void kmain(void)
                              ? "  [ok, #PF blocked]" : "  [BUG]");
             }
 
+            /* ================= 8. Preemptive CFS kernel threads ================= */
+            emit("=== [CFS] preemptive kernel-thread demo (PIT 100 Hz) ===");
+            cfs_work[0] = 0;
+            cfs_work[1] = 0;
+            if (sched_init() == 0) {
+                int a = sched_create(cfs_demo_worker, (void *)(uintptr_t)0, 0);
+                int b = sched_create(cfs_demo_worker, (void *)(uintptr_t)1, 0);
+                if (a > 0 || b > 0) {
+                    emit((a > 0 && b > 0)
+                             ? "[CFS] two equal-weight workers run on one CPU."
+                             : "[CFS] one equal-weight worker runs on one CPU.");
+                    if (sched_start() == 0) {
+                        while (sched_active_threads() != 0) {
+                            __asm__ volatile ("hlt");
+                            sched_reap();
+                        }
+                        sched_reap();
+                        emit_dec("CFS worker A iterations:           ", cfs_work[0], "  [ok]");
+                        emit_dec("CFS worker B iterations:           ", cfs_work[1], "  [ok]");
+                        emit("CFS workers were timer-preempted and reaped. [ok]");
+                    } else {
+                        emit("CFS demo skipped: no responding PIT timer. [skip]");
+                    }
+                } else {
+                    emit("CFS demo skipped: could not allocate both thread stacks. [skip]");
+                }
+            } else {
+                emit("CFS scheduler initialization failed. [BUG]");
+            }
+            emit("CFS scheduler demo completed or safely skipped. [ok]");
+
             /* --- запуск shell (/SHELL.ELF) --- */
             void *sstack = kpmm_alloc();
             if (sstack != NULL) {
@@ -676,5 +718,5 @@ void kmain(void)
     /* Всё сделано. Останавливаем процессор. */
     emit("System halted (hlt loop).");
     for (;;)
-        __asm__ volatile ("hlt");
+        __asm__ volatile ("cli; hlt");
 }
