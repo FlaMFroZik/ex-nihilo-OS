@@ -1,37 +1,116 @@
+#include <stdint.h>
 #include "kernel/syscall.h"
 #include "kernel/kapi.h"
 #include "kernel/exec.h"
+#include "kernel/paging.h"
 #include "hal/video.h"
 #include "hal/kbd.h"
 
+#define USER_PATH_MAX 256u
+#define USER_ARG_MAX  256u
+#define USER_PRINT_MAX 4096u
+#define USER_IO_MAX   (64u * 1024u)
+#define USER_ARGC_MAX 16u
+
 extern void syscall_clear_screen(void);
 
-/* Диспетчер syscall'ов. Работает уже в Ring 0 (мы сюда попали через
- * interrupt gate 0x80), поэтому может напрямую вызывать k-функции
- * ядра. Аргументы — сырые uint32_t из регистров пользователя:
- * указатели валидны как есть, потому что модель памяти плоская
- * (сегменты Ring 3 — та же база 0 и лимит 4 ГиБ, отличается только
- * DPL). Вернёт значение в EAX пользователя asm-обработчик. */
+/* All syscall pointers originate in Ring 3. Validate byte-by-byte up to
+ * a hard limit before letting a kernel service consume a NUL-terminated
+ * string. Address arithmetic is widened so a pointer near 4 GiB cannot wrap. */
+static int user_string_valid(uint32_t addr, uint32_t max_len)
+{
+    if (addr == 0)
+        return 0;
+    for (uint32_t i = 0; i < max_len; i++) {
+        uint64_t at = (uint64_t)addr + i;
+        if (at > 0xFFFFFFFFull ||
+            !paging_user_range((uint32_t)at, 1, 0))
+            return 0;
+        if (((const char *)(uintptr_t)(uint32_t)at)[0] == '\0')
+            return 1;
+    }
+    return 0;
+}
+
+/* Validate user argv/envp arrays and every string they point to. Includes
+ * the terminating NULL slot, preventing an unterminated vector from making
+ * the kernel walk arbitrary memory. NULL vectors are permitted. */
+static int user_vector_valid(uint32_t addr)
+{
+    if (addr == 0)
+        return 1;
+    for (uint32_t i = 0; i <= USER_ARGC_MAX; i++) {
+        uint64_t slot = (uint64_t)addr + i * sizeof(uint32_t);
+        if (slot > 0xFFFFFFFFull ||
+            !paging_user_range((uint32_t)slot, sizeof(uint32_t), 0))
+            return 0;
+        uint32_t str = ((const uint32_t *)(uintptr_t)(uint32_t)slot)[0];
+        if (str == 0)
+            return 1;
+        if (i == USER_ARGC_MAX || !user_string_valid(str, USER_ARG_MAX))
+            return 0;
+    }
+    return 0;
+}
+
+/* Dispatch runs in Ring 0, but user pointers are not trusted merely because
+ * the CPU changed privilege level. Validate U/S and (for output buffers) RW
+ * PTE bits before every service dereferences memory. */
 int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
                          uint32_t a3, uint32_t a4, uint32_t a5)
 {
     (void)a4; (void)a5;
     switch (nr) {
-    case SYS_KOPEN:   return kopen((const char *)a1, (int)a2);
-    case SYS_KCLOSE:  return kclose((int)a1);
-    case SYS_KREAD:   return kread((int)a1, (void *)a2, a3);
-    case SYS_KWRITE:  return kwrite((int)a1, (const void *)a2, a3);
-    case SYS_KSEEK:   return kseek((int)a1, a2, (int)a3);
-    case SYS_KUNLINK: return kunlink((const char *)a1);
-    case SYS_KPRINT:  kprint((const char *)a1); return 0;
-    case SYS_KEXECVE: return kexecve((const char *)a1, (char *const *)a2,
-                                     (char *const *)a3); /* успех — без возврата */
-    case SYS_KSPAWN: return kspawn((const char *)a1, (char *const *)a2);
-    case SYS_KALLOC:  return (int32_t)kpmm_alloc();
-    case SYS_KFREE:   kpmm_free((void *)a1); return 0;
-    case SYS_KCLEAR:  syscall_clear_screen(); return 0;
-    case SYS_KGETC:   return kbd_getc();
-    case SYS_KREADDIR: return kreaddir((const char *)a1, a2, (fat16_dirent_t *)a3);
-    default:          return -22;   /* -EINVAL: нет такого syscall'а */
+    case SYS_KOPEN:
+        return user_string_valid(a1, USER_PATH_MAX)
+            ? kopen((const char *)a1, (int)a2) : FAT16_ERR_INVAL;
+    case SYS_KCLOSE:
+        return kclose((int)a1);
+    case SYS_KREAD:
+        if (a3 > USER_IO_MAX || !paging_user_range(a2, a3, 1))
+            return FAT16_ERR_INVAL;
+        return kread((int)a1, (void *)a2, a3);
+    case SYS_KWRITE:
+        if (a3 > USER_IO_MAX || !paging_user_range(a2, a3, 0))
+            return FAT16_ERR_INVAL;
+        return kwrite((int)a1, (const void *)a2, a3);
+    case SYS_KSEEK:
+        return kseek((int)a1, a2, (int)a3);
+    case SYS_KUNLINK:
+        return user_string_valid(a1, USER_PATH_MAX)
+            ? kunlink((const char *)a1) : FAT16_ERR_INVAL;
+    case SYS_KPRINT:
+        if (!user_string_valid(a1, USER_PRINT_MAX))
+            return FAT16_ERR_INVAL;
+        kprint((const char *)a1);
+        return 0;
+    case SYS_KEXECVE:
+        if (!user_string_valid(a1, USER_PATH_MAX) ||
+            !user_vector_valid(a2) || !user_vector_valid(a3))
+            return FAT16_ERR_INVAL;
+        return kexecve((const char *)a1, (char *const *)a2,
+                       (char *const *)a3); /* success does not return */
+    case SYS_KSPAWN:
+        if (!user_string_valid(a1, USER_PATH_MAX) || !user_vector_valid(a2))
+            return FAT16_ERR_INVAL;
+        return kspawn((const char *)a1, (char *const *)a2);
+    /* The physical allocator is a kernel-internal interface. Exposing raw
+     * physical addresses here would let a process free page-table/kernel
+     * allocations and would not provide an isolated user mapping. */
+    case SYS_KALLOC:
+    case SYS_KFREE:
+        return -1;                  /* -EPERM */
+    case SYS_KCLEAR:
+        syscall_clear_screen();
+        return 0;
+    case SYS_KGETC:
+        return kbd_getc();
+    case SYS_KREADDIR:
+        if (!user_string_valid(a1, USER_PATH_MAX) ||
+            !paging_user_range(a3, sizeof(fat16_dirent_t), 1))
+            return FAT16_ERR_INVAL;
+        return kreaddir((const char *)a1, a2, (fat16_dirent_t *)a3);
+    default:
+        return FAT16_ERR_INVAL;
     }
 }

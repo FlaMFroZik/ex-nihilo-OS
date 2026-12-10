@@ -14,8 +14,8 @@
  *      переключает стек на TSS.ESP0 и сохраняет SS/ESP/EFLAGS/CS/EIP
  *      пользователя — мы оказываемся в Ring 0 (CPL=0).
  *   3. Обработчик (kernel/syscall.asm) сохраняет регистры и зовёт
- *      syscall_dispatch(): тот по номеру вызывает настоящую функцию
- *      ядра, например kopen(path, flags).
+ *      syscall_dispatch(): тот сначала проверяет каждый указатель по
+ *      PTE U/S и RW, затем вызывает функцию ядра, например kopen().
  *   4. Результат кладётся обратно в сохранённый EAX, `iret`
  *      восстанавливает CS/EIP/SS/ESP пользователя — функция ядра
  *      вернулась, и syscall тоже возвращается в Ring 3, ровно в
@@ -34,8 +34,8 @@
 #define SYS_KSEEK   5
 #define SYS_KUNLINK 6
 #define SYS_KPRINT  7
-#define SYS_KALLOC  8   /* -> kpmm_alloc() */
-#define SYS_KFREE   9   /* -> kpmm_free()  */
+#define SYS_KALLOC  8   /* reserved; Ring 3 returns -EPERM */
+#define SYS_KFREE   9   /* reserved; Ring 3 returns -EPERM */
 #define SYS_KEXECVE 10  /* -> kexecve(): при успехе не возвращается */
 #define SYS_KCLEAR  11  /* -> video_clear(): очистить экран */
 #define SYS_KGETC   12  /* -> kbd_getc(): прочитать символ */
@@ -100,7 +100,10 @@ static inline int32_t sys_spawn(const char *path, char *const argv[])
 { return syscall5(SYS_KSPAWN, (uint32_t)path, (uint32_t)argv, 0, 0, 0); }
 
 static inline void *sys_kalloc(void)
-{ return (void *)syscall5(SYS_KALLOC, 0, 0, 0, 0, 0); }
+{
+    int32_t rc = syscall5(SYS_KALLOC, 0, 0, 0, 0, 0);
+    return (rc < 0) ? (void *)0 : (void *)(uintptr_t)(uint32_t)rc;
+}
 
 static inline void sys_kfree(void *addr)
 { (void)syscall5(SYS_KFREE, (uint32_t)addr, 0, 0, 0, 0); }

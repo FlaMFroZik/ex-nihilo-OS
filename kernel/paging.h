@@ -34,6 +34,11 @@ void paging_init(void);
  * включения пейджинга (с инвалидацией TLB). */
 void paging_map(uint32_t vaddr, uint32_t size, int user, int writable);
 
+/* Проверить весь диапазон как память Ring 3. write!=0 требует RW;
+ * переполненные/неотображённые/Supervisor-диапазоны отклоняются.
+ * Использовать до любого разыменования syscall-аргумента. */
+int paging_user_range(uint32_t addr, uint32_t size, int write);
+
 /* Диагностика последнего #PF из Ring 3 (для отчёта в kmain). */
 uint32_t paging_last_fault_addr(void);
 uint32_t paging_last_fault_err(void);
