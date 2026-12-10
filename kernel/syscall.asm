@@ -31,9 +31,13 @@ global spawn_exec
 extern kexecve
 global idt_set_gate
 global page_fault_entry
+global tss_set_esp0
+global syscall_enable_user_preemption
 extern syscall_dispatch
 extern page_fault_note
 extern page_fault_panic
+extern sched_handle_user_fault
+extern sched_handle_sys_exit
 
 USER_EXIT_PF equ 240            ; enter_usermode: Ring 3 убит по #PF
                                 ; (USER_EXIT_PAGEFAULT в syscall.h)
@@ -45,6 +49,7 @@ section .text
 ; ---------------------------------------------------------------
 syscall_cpu_init:
     mov dword [spawn_active], 0
+    mov dword [user_return_eflags], 0x002
     ; --- TSS: обнулить, ESP0/SS0 = стек Ring 0 ---
     mov edi, tss
     mov ecx, 26                 ; 104 байта
@@ -110,6 +115,17 @@ idt_set_gate:
     mov word [eax + 6], cx
     ret
 
+; Update the TSS ring-0 stack used for the next CPL3 interrupt.
+tss_set_esp0:
+    mov eax, [esp + 4]
+    mov [tss + 4], eax
+    ret
+
+; Enable IF in the EFLAGS image used by future user-mode iret frames.
+syscall_enable_user_preemption:
+    mov dword [user_return_eflags], 0x202
+    ret
+
 ; ---------------------------------------------------------------
 ; обработчик int 0x80. Сюда попадаем уже в Ring 0, на стеке
 ; (от TSS.ESP0) лежат SS/ESP/EFLAGS/CS/EIP пользователя.
@@ -155,9 +171,19 @@ syscall_entry:
     iret                        ; Ring 3, инструкция после int 0x80
 
 .exit:
-    ; SYS_KEXIT: в Ring 3 не возвращаемся. Восстанавливаем стек,
-    ; сохранённый enter_usermode(), и делаем обычный ret из него.
-    mov eax, ebx                ; код завершения от пользователя
+    ; Before the PIT scheduler is enabled, retain the original process exit.
+    cmp dword [user_return_eflags], 0x202
+    jne .legacy_exit
+    ; A scheduler-owned user thread exits only itself; the process leader
+    ; retains the original SYS_KEXIT return path into kmain. Align this
+    ; interrupt stack for the i386 SysV C ABI before calling C.
+    and esp, 0xFFFFFFF0
+    sub esp, 12
+    push ebx
+    call sched_handle_sys_exit
+    add esp, 4
+.legacy_exit:
+    mov eax, ebx                ; process exit code for the main user context
     mov [user_exit_code], eax
     jmp resume_kernel
 
@@ -211,7 +237,11 @@ page_fault_entry:
     push eax                    ; cr2
     call page_fault_note        ; записать адрес/ошибку для отчёта
     add esp, 12
-
+    cmp dword [user_return_eflags], 0x202
+    jne .legacy_user_fault
+    and esp, 0xFFFFFFF0        ; align the interrupt stack for the C ABI
+    call sched_handle_user_fault ; scheduler threads die independently
+.legacy_user_fault:
     mov dword [user_exit_code], USER_EXIT_PF
     ; fallthrough в общий возврат в ядро
 
@@ -291,7 +321,7 @@ exec_jump:
 
     push USER_DS                    ; SS
     push ecx                        ; ESP (стек новой программы)
-    push dword 0x002                ; EFLAGS: IF=0
+    push dword [user_return_eflags] ; EFLAGS: IF according to PIT state
     push USER_CS                    ; CS
     push eax                        ; EIP = e_entry
     iret                            ; Ring 3, новый образ
@@ -312,7 +342,7 @@ enter_usermode:
 
     push USER_DS                    ; SS
     push ecx                        ; ESP (стек Ring 3)
-    push dword 0x002                ; EFLAGS: IF=0 (прерывания не настроены)
+    push dword [user_return_eflags] ; IF enabled after PIT scheduler start
     push USER_CS                    ; CS
     push eax                        ; EIP
     iret                            ; CPL 3, увидимся на SYS_KEXIT
@@ -336,6 +366,8 @@ gdt_descriptor:
 idt_descriptor:
     dw 256 * 8 - 1
     dd idt
+user_return_eflags:
+    dd 0x002
 
 section .bss
 align 8

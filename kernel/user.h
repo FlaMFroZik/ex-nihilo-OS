@@ -24,4 +24,7 @@ void user_bad_main(void);
 /* Запуск пользовательской оболочки /SHELL.ELF через execve. */
 void user_shell_main(void);
 
+/* User-mode trampoline used as the entry point of newly created pthreads. */
+void sched_user_thread_bootstrap(void *start_routine, void *arg);
+
 #endif

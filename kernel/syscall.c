@@ -3,6 +3,7 @@
 #include "kernel/kapi.h"
 #include "kernel/exec.h"
 #include "kernel/paging.h"
+#include "kernel/scheduler.h"
 #include "hal/video.h"
 #include "hal/kbd.h"
 
@@ -88,11 +89,15 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
         if (!user_string_valid(a1, USER_PATH_MAX) ||
             !user_vector_valid(a2) || !user_vector_valid(a3))
             return FAT16_ERR_INVAL;
+        if (!sched_exec_allowed())
+            return -16;             /* -EBUSY while sibling threads exist */
         return kexecve((const char *)a1, (char *const *)a2,
                        (char *const *)a3); /* success does not return */
     case SYS_KSPAWN:
         if (!user_string_valid(a1, USER_PATH_MAX) || !user_vector_valid(a2))
             return FAT16_ERR_INVAL;
+        if (!sched_exec_allowed())
+            return -16;
         return kspawn((const char *)a1, (char *const *)a2);
     /* The physical allocator is a kernel-internal interface. Exposing raw
      * physical addresses here would let a process free page-table/kernel
@@ -110,6 +115,33 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
             !paging_user_range(a3, sizeof(fat16_dirent_t), 1))
             return FAT16_ERR_INVAL;
         return kreaddir((const char *)a1, a2, (fat16_dirent_t *)a3);
+    case SYS_PTHREAD_CREATE: {
+        if (a4 > 1 || !paging_user_range(a3, sizeof(uint32_t), 1))
+            return FAT16_ERR_INVAL;
+        int tid = sched_create_user(a1, (void *)a2, (int)a4);
+        if (tid < 0)
+            return tid;
+        *(uint32_t *)(uintptr_t)a3 = (uint32_t)tid;
+        return 0;
+    }
+    case SYS_PTHREAD_JOIN:
+        if (a2 != 0 && !paging_user_range(a2, sizeof(void *), 1))
+            return -14;             /* -EFAULT */
+        return sched_join(a1, (void **)a2);
+    case SYS_PTHREAD_EXIT:
+        return sched_exit_current((void *)a1);
+    case SYS_PTHREAD_YIELD:
+        sched_yield_current();
+        return 0;
+    case SYS_PTHREAD_SELF:
+        return (int32_t)sched_current_id();
+    case SYS_PTHREAD_DETACH:
+        return sched_detach(a1);
+    case SYS_FORK:
+    case SYS_WAITPID:
+        return -38;                 /* -ENOSYS: no per-process address spaces */
+    case SYS_GETPID:
+        return 1;                   /* one process image in this kernel */
     default:
         return FAT16_ERR_INVAL;
     }

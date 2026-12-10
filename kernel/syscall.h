@@ -41,7 +41,16 @@
 #define SYS_KGETC   12  /* -> kbd_getc(): прочитать символ */
 #define SYS_KREADDIR 13 /* -> kreaddir(): прочитать запись каталога */
 #define SYS_KSPAWN  14  /* synchronous child, returns its exit status */
-#define SYS_MAX     15
+#define SYS_PTHREAD_CREATE 15
+#define SYS_PTHREAD_JOIN   16
+#define SYS_PTHREAD_EXIT   17
+#define SYS_PTHREAD_YIELD  18
+#define SYS_PTHREAD_SELF   19
+#define SYS_PTHREAD_DETACH 20
+#define SYS_FORK           21  /* reserved: -ENOSYS until address spaces exist */
+#define SYS_WAITPID        22  /* reserved: -ENOSYS */
+#define SYS_GETPID         23
+#define SYS_MAX            24
 
 /* --- Сторона Ring 0 (вызывает kmain) --- */
 
@@ -98,6 +107,28 @@ static inline int32_t sys_execve(const char *path, char *const argv[],
 
 static inline int32_t sys_spawn(const char *path, char *const argv[])
 { return syscall5(SYS_KSPAWN, (uint32_t)path, (uint32_t)argv, 0, 0, 0); }
+
+static inline int32_t sys_pthread_create(uint32_t *id, void *(*start)(void *),
+                                         void *arg, int detached)
+{ return syscall5(SYS_PTHREAD_CREATE, (uint32_t)start, (uint32_t)arg,
+                  (uint32_t)id, (uint32_t)detached, 0); }
+static inline int32_t sys_pthread_join(uint32_t id, void **retval)
+{ return syscall5(SYS_PTHREAD_JOIN, id, (uint32_t)retval, 0, 0, 0); }
+static inline int32_t sys_pthread_exit(void *retval)
+{ return syscall5(SYS_PTHREAD_EXIT, (uint32_t)retval, 0, 0, 0, 0); }
+static inline int32_t sys_pthread_detach(uint32_t id)
+{ return syscall5(SYS_PTHREAD_DETACH, id, 0, 0, 0, 0); }
+static inline int32_t sys_pthread_yield(void)
+{ return syscall5(SYS_PTHREAD_YIELD, 0, 0, 0, 0, 0); }
+static inline int32_t sys_pthread_self(void)
+{ return syscall5(SYS_PTHREAD_SELF, 0, 0, 0, 0, 0); }
+static inline int32_t sys_fork(void)
+{ return syscall5(SYS_FORK, 0, 0, 0, 0, 0); }
+static inline int32_t sys_waitpid(int32_t pid, int *status, int options)
+{ return syscall5(SYS_WAITPID, (uint32_t)pid, (uint32_t)status,
+                  (uint32_t)options, 0, 0); }
+static inline int32_t sys_getpid(void)
+{ return syscall5(SYS_GETPID, 0, 0, 0, 0, 0); }
 
 static inline void *sys_kalloc(void)
 {
