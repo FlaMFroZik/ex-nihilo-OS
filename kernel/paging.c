@@ -56,10 +56,10 @@ static uint32_t *table_for(uint32_t vaddr, int create)
 
 void paging_map(uint32_t vaddr, uint32_t size, int user, int writable)
 {
-    if (size == 0)
+    if (size == 0 || (uint64_t)vaddr + size > 0x100000000ull)
         return;
     uint32_t first = vaddr & PAGE_MASK;
-    uint32_t last = (vaddr + size - 1) & PAGE_MASK;
+    uint32_t last = (uint32_t)(((uint64_t)vaddr + size - 1) & PAGE_MASK);
 
     for (uint32_t va = first;; va += PAGE_SIZE) {
         uint32_t *tbl = table_for(va, 1);
@@ -70,6 +70,37 @@ void paging_map(uint32_t vaddr, uint32_t size, int user, int writable)
         }
         if (va == last)
             break;
+    }
+}
+
+int paging_user_range(uint32_t addr, uint32_t size, int write)
+{
+    if (size == 0)
+        return 1;
+    if (!paging_on || page_directory == NULL)
+        return 0;
+
+    uint64_t end = (uint64_t)addr + size;
+    if (addr == 0 || end > 0x100000000ull || end <= addr)
+        return 0;
+
+    uint32_t page = addr & PAGE_MASK;
+    uint32_t last = (uint32_t)((end - 1) & PAGE_MASK);
+    for (;;) {
+        uint32_t pdi = page >> 22;
+        uint32_t pde = page_directory[pdi];
+        uint32_t pde_need = PTE_PRESENT | PTE_USER |
+                            (write ? PTE_RW : 0);
+        if ((pde & pde_need) != pde_need)
+            return 0;
+        uint32_t *tbl = (uint32_t *)(uintptr_t)(pde & PAGE_MASK);
+        uint32_t pte = tbl[(page >> 12) & 0x3FF];
+        if ((pte & (PTE_PRESENT | PTE_USER)) !=
+            (PTE_PRESENT | PTE_USER) || (write && !(pte & PTE_RW)))
+            return 0;
+        if (page == last)
+            return 1;
+        page += PAGE_SIZE;
     }
 }
 
