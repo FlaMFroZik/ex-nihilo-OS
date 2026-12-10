@@ -33,6 +33,13 @@ void paging_init(void);
  * (LFB) создаёт отображение phys == vaddr. Работает и до, и после
  * включения пейджинга (с инвалидацией TLB). */
 void paging_map(uint32_t vaddr, uint32_t size, int user, int writable);
+/* Map virtual pages to physical frames in a selected directory. */
+void paging_map_in(uint32_t *directory, uint32_t vaddr, uint32_t paddr,
+                   uint32_t size, int user, int writable);
+uint32_t *paging_current_directory(void);
+uint32_t *paging_directory_create_user(void);
+void paging_directory_destroy(uint32_t *directory);
+void paging_switch_directory(uint32_t *directory);
 
 /* Проверить весь диапазон как память Ring 3. write!=0 требует RW;
  * переполненные/неотображённые/Supervisor-диапазоны отклоняются.

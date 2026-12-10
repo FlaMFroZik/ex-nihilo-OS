@@ -29,6 +29,8 @@ void kexec_init(void);
 /* Synchronously run one ELF and resume the caller after exit or #PF.
  * Returns a non-negative exit status or a negative loader error. */
 int kspawn(const char *path, char *const argv[]);
+/* Start a memory-isolated ELF process and return its PID immediately. */
+int kspawn_background(const char *path, char *const argv[]);
 
 /* Освободить страницу стека последнего exec'а (после SYS_KEXIT). */
 void kexec_cleanup(void);

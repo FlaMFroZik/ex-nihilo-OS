@@ -48,6 +48,10 @@ struct sched_thread {
     uint64_t vruntime;
     uint32_t weight;
     uint32_t id;
+    uint32_t pid;
+    uint32_t *page_directory;
+    void *owner;
+    void (*owner_release)(void *);
     enum thread_state state;
     uint8_t user_mode;
     uint8_t detached;
@@ -70,6 +74,7 @@ static int timer_available;
 
 extern void idt_set_gate(uint8_t vec, uint32_t handler, uint8_t type_attr);
 extern void tss_set_esp0(uint32_t esp0);
+extern uint32_t syscall_main_esp0(void);
 extern void syscall_enable_user_preemption(void);
 extern void scheduler_irq_entry(void);
 extern void scheduler_resched_entry(void);
@@ -141,6 +146,10 @@ static void reset_thread(sched_thread_t *thread)
     thread->vruntime = 0;
     thread->weight = 1024;
     thread->id = 0;
+    thread->pid = 0;
+    thread->page_directory = NULL;
+    thread->owner = NULL;
+    thread->owner_release = NULL;
     thread->state = THREAD_FREE;
     thread->user_mode = 0;
     thread->detached = 0;
@@ -154,7 +163,8 @@ static void reap_pending(void)
         return;
     pending_reap = NULL;
     if (dead->user_stack != NULL) {
-        paging_map((uint32_t)(uintptr_t)dead->user_stack, PAGE_SIZE, 0, 1);
+        uint32_t addr = (uint32_t)(uintptr_t)dead->user_stack;
+        paging_map_in(dead->page_directory, addr, addr, PAGE_SIZE, 0, 1);
         pmm_free(dead->user_stack);
         dead->user_stack = NULL;
     }
@@ -163,6 +173,13 @@ static void reap_pending(void)
         dead->kernel_stack = NULL;
     }
     dead->saved_sp = NULL;
+    if (dead->owner_release != NULL) {
+        void (*release)(void *) = dead->owner_release;
+        void *owner = dead->owner;
+        dead->owner_release = NULL;
+        dead->owner = NULL;
+        release(owner);
+    }
     if (dead->detached)
         reset_thread(dead);
     else
@@ -183,7 +200,7 @@ static void update_min_vruntime(void)
 static uint32_t kernel_stack_top(const sched_thread_t *thread)
 {
     if (thread == &main_thread)
-        return BOOT_KERNEL_STACK_TOP;
+        return syscall_main_esp0();
     if (thread->kernel_stack != NULL)
         return (uint32_t)(uintptr_t)thread->kernel_stack + PAGE_SIZE;
     return BOOT_KERNEL_STACK_TOP;
@@ -221,6 +238,9 @@ static uint32_t *schedule_from_interrupt(uint32_t *saved_sp, int timer_tick)
                    ? &main_thread : &idle_thread;
     next->state = (next == &idle_thread) ? THREAD_IDLE : THREAD_RUNNING;
     current = next;
+    if (next->page_directory == NULL)
+        next->page_directory = main_thread.page_directory;
+    paging_switch_directory(next->page_directory);
     tss_set_esp0(kernel_stack_top(next));
     update_min_vruntime();
     return next->saved_sp;
@@ -265,12 +285,16 @@ int sched_init(void)
 
     reset_thread(&main_thread);
     main_thread.id = 1;
+    main_thread.pid = 1;
+    main_thread.page_directory = paging_current_directory();
     main_thread.weight = 1024;
     main_thread.state = THREAD_RUNNING;
     main_thread.vruntime = 0;
 
     reset_thread(&idle_thread);
     idle_thread.id = 0;
+    idle_thread.pid = 0;
+    idle_thread.page_directory = main_thread.page_directory;
     idle_thread.weight = 1024;
     idle_thread.state = THREAD_IDLE;
     idle_thread.kernel_stack = pmm_alloc();
@@ -316,6 +340,8 @@ int sched_create(sched_thread_fn fn, void *arg, int nice)
     thread->fn = fn;
     thread->arg = arg;
     thread->id = next_id++;
+    thread->pid = 0;
+    thread->page_directory = main_thread.page_directory;
     thread->weight = nice_weights[nice - NICE_MIN];
     thread->vruntime = min_vruntime;
     thread->detached = 1;              /* internal demo threads auto-reap */
@@ -350,6 +376,10 @@ int sched_create_user(uint32_t entry, void *arg, int detached)
     thread->kernel_stack = kstack;
     thread->user_stack = ustack;
     thread->id = next_id++;
+    thread->pid = current->pid;
+    thread->page_directory = current->page_directory;
+    thread->owner = NULL;
+    thread->owner_release = NULL;
     thread->weight = 1024;
     thread->vruntime = min_vruntime;
     thread->detached = (uint8_t)(detached != 0);
@@ -371,6 +401,55 @@ int sched_create_user(uint32_t entry, void *arg, int detached)
     frame[2] = USER_DS;
     frame[3] = USER_DS;
     frame[12] = (uint32_t)(uintptr_t)sched_user_thread_bootstrap;
+    frame[13] = USER_CS;
+    frame[14] = 0x202;
+    frame[15] = user_sp;
+    frame[16] = USER_DS;
+    thread->saved_sp = frame;
+    live_threads++;
+    rq_insert(thread);
+    return (int)thread->id;
+}
+
+int sched_create_user_process(uint32_t *directory, uint32_t entry,
+                              uint32_t user_sp, uint32_t pid, void *owner,
+                              void (*owner_release)(void *))
+{
+    if (!initialized || !started || !timer_available || directory == NULL ||
+        entry == 0 || user_sp == 0 || pid < 2 || owner_release == NULL)
+        return -ERR_EINVAL;
+    sched_thread_t *thread = alloc_thread();
+    if (thread == NULL)
+        return -ERR_EAGAIN;
+    void *kstack = pmm_alloc();
+    if (kstack == NULL)
+        return -ERR_ENOMEM;
+
+    thread->kernel_stack = kstack;
+    thread->user_stack = NULL; /* process owner manages its stack page */
+    thread->fn = NULL;
+    thread->arg = NULL;
+    thread->exit_value = NULL;
+    thread->joiner = NULL;
+    thread->id = next_id++;
+    thread->pid = pid;
+    thread->page_directory = directory;
+    thread->owner = owner;
+    thread->owner_release = owner_release;
+    thread->weight = 1024;
+    thread->vruntime = min_vruntime;
+    thread->state = THREAD_RUNNABLE;
+    thread->user_mode = 1;
+    thread->detached = 1;
+
+    uint32_t *frame = (uint32_t *)((uintptr_t)kstack + PAGE_SIZE) - 17;
+    for (uint32_t i = 0; i < 17; i++)
+        frame[i] = 0;
+    frame[0] = USER_DS;
+    frame[1] = USER_DS;
+    frame[2] = USER_DS;
+    frame[3] = USER_DS;
+    frame[12] = entry;
     frame[13] = USER_CS;
     frame[14] = 0x202;
     frame[15] = user_sp;
@@ -418,6 +497,11 @@ uint32_t sched_ticks(void)
     return timer_ticks;
 }
 
+int sched_timer_enabled(void)
+{
+    return started && timer_available;
+}
+
 uint32_t sched_active_threads(void)
 {
     uint32_t flags, count;
@@ -447,6 +531,11 @@ void sched_idle_wait(void)
 uint32_t sched_current_id(void)
 {
     return current ? current->id : 0;
+}
+
+uint32_t sched_current_pid(void)
+{
+    return current ? current->pid : 1;
 }
 
 void sched_reap(void)
@@ -509,8 +598,12 @@ int sched_exec_allowed(void)
 {
     if (!initialized)
         return 1;                   /* initial built-in user demo */
-    if (current != &main_thread || live_threads != 0)
-        return 0;
+    if (current != &main_thread)
+        return 0;                   /* legacy exec loader owns only pid 1 */
+    for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++)
+        if (threads[i].state != THREAD_FREE && threads[i].user_mode &&
+            threads[i].pid == current->pid)
+            return 0;
     reap_pending();
     for (uint32_t i = 0; i < SCHED_MAX_THREADS; i++)
         if (threads[i].state == THREAD_ZOMBIE)

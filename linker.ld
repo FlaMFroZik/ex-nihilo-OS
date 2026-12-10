@@ -37,7 +37,10 @@ SECTIONS
      * 128-КиБ bitmap из .bss образ раздулся бы на весь её размер. */
     . = ALIGN(4096);
     user_region_start = .;
+    user_text_start = .;
     .usertext : { *(.usertext) *(.usertext.*) }
+    . = ALIGN(4096);
+    user_text_end = .;
     .userdata : { *(.userdata) *(.userdata.*) }
     .userbss : { *(.userbss) *(.userbss.*) }
     . = ALIGN(4096);
