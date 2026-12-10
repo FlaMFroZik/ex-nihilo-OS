@@ -53,7 +53,11 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         print(f"  [ok] {line}")
 
     try:
-        until_prompt()
+        boot_output = until_prompt()
+        for marker in ("[CFS] two equal-weight workers run on one CPU.",
+                       "CFS workers were timer-preempted and reaped. [ok]"):
+            if marker not in boot_output:
+                raise AssertionError(f"CFS scheduler did not complete its boot demo: {marker!r}\n{boot_output[-3000:]!r}")
         command("hello first second", "child: first second\n")
         command("echo $?", "\n42\n")
         command("hello && echo not-run", "child:\n", "\nnot-run\n")
