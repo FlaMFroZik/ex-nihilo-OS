@@ -8,14 +8,15 @@ import sys
 import tempfile
 import time
 
-qemu, image, hello, fault, chain, memory, readonly = sys.argv[1:]
+qemu, image, hello, fault, chain, memory, readonly, pthread = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     disk = os.path.join(temp, "disk.img")
     shutil.copyfile(image, disk)
     fat = disk + "@@65536"  # FAT_BASE_LBA=128
     for src, dst in ((hello, "::HELLO.ELF"), (hello, "::DIR1/HELLO.ELF"),
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
-                     (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF")):
+                     (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
+                     (pthread, "::PTHREAD.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
     with open(oversized, "wb") as out:
@@ -73,6 +74,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("echo $?", "\n0\n")
         command("readonly", "readonly\n")
         command("echo $?", "\n240\n")
+        command("pthread", "pthread create/join/yield and process API checks passed\n")
+        command("echo $?", "\n0\n")
         command("large", "executable exceeds 64 KiB")
         command("echo $?", "\n126\n")
         command("hello.txt", "invalid or unsupported ELF")

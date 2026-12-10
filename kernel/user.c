@@ -66,6 +66,15 @@ USER_TEXT void user_bad_main(void)
     sys_kexit(8);
 }
 
+USER_TEXT void sched_user_thread_bootstrap(void *start_routine, void *arg)
+{
+    typedef void *(*pthread_start_t)(void *);
+    pthread_start_t start = (pthread_start_t)start_routine;
+    void *retval = start(arg);
+    (void)syscall5(SYS_PTHREAD_EXIT, (uint32_t)(uintptr_t)retval, 0, 0, 0, 0);
+    for (;;) { }
+}
+
 USER_TEXT void user_shell_main(void)
 {
     char *argv[2];

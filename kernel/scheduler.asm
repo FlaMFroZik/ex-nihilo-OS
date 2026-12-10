@@ -9,6 +9,7 @@ extern sched_run_thread
 global scheduler_irq_entry
 global scheduler_resched_entry
 global scheduler_task_bootstrap
+global scheduler_idle_bootstrap
 
 ; Interrupt stack frame saved by hardware, followed by this register frame:
 ; gs,fs,es,ds,edi,esi,ebp,esp,ebx,edx,ecx,eax,eip,cs,eflags.
@@ -78,5 +79,11 @@ scheduler_task_bootstrap:
     cli
     hlt
     jmp .hang
+
+scheduler_idle_bootstrap:
+    sti
+.idle:
+    hlt
+    jmp .idle
 
 section .note.GNU-stack noalloc noexec nowrite progbits

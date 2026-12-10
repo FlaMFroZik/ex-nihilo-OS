@@ -678,7 +678,7 @@ void kmain(void)
                              : "[CFS] one equal-weight worker runs on one CPU.");
                     if (sched_start() == 0) {
                         while (sched_active_threads() != 0) {
-                            __asm__ volatile ("hlt");
+                            sched_idle_wait();
                             sched_reap();
                         }
                         sched_reap();
@@ -700,6 +700,7 @@ void kmain(void)
             void *sstack = kpmm_alloc();
             if (sstack != NULL) {
                 paging_map((uint32_t)(uintptr_t)sstack, PAGE_SIZE, 1, 1);
+                sched_adopt_user_main();
                 int scode = enter_usermode(user_shell_main,
                                            (char *)sstack + PAGE_SIZE);
                 kpmm_free(sstack);

@@ -218,5 +218,5 @@ $(BUILD)/tests/spawn_%.o: tests/spawn_%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 .PHONY: shelltest
-shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf
-	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf
+shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf
+	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf
