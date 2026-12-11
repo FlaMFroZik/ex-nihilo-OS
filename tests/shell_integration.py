@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
                      (pthread, "::PTHREAD.ELF"),
-                     (background, "::BACKGROUND.ELF"),
+                     (background, "::BACKGR.ELF"),
                      (devices, "::DEVICES.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
 
     def wait_output(marker, timeout=20):
         global pending
-        target = marker.encode()
+        target = marker.encode().replace(b"\n", b"\r\n")
         deadline = time.monotonic() + timeout
         while target not in pending and target not in transcript:
             if time.monotonic() > deadline:
@@ -143,12 +143,14 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("echo $?", "\n240\n")
         command("memory", "memory syscall checks passed\n")
         command("echo $?", "\n0\n")
+        command("ls /", "READONLY.ELF")
+        command("/READONLY.ELF", "readonly\n")
         command("readonly", "readonly\n")
         command("echo $?", "\n240\n")
         command("pthread", "pthread create/join/yield and process API checks passed\n")
         command("echo $?", "\n0\n")
-        command("background 1 &", "[background pid ")
-        command("background 2 &", "[background pid ")
+        command("backgr 1 &", "[background pid ")
+        command("backgr 2 &", "[background pid ")
         command("echo foreground-continues", "foreground-continues\n")
         wait_output("isolated background process 1 completed\n")
         wait_output("isolated background process 2 completed\n")
@@ -167,6 +169,15 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
             command("/hello.elf repeat", "child: repeat\n")
         command("/hello.elf last", "child: last\n")
         command("echo $?", "\n42\n")
+    except Exception as exc:
+        # Surface the first failing interaction and recent shell transcript as
+        # a GitHub annotation; CI log downloads may be unavailable to runners.
+        context = transcript[-1200:].decode("ascii", errors="replace")
+        message = f"{exc}; recent output: {context}"
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::error file=tests/shell_integration.py,line=1,title=Shell integration failed::{message}",
+              flush=True)
+        raise
     finally:
         proc.terminate()
         try:

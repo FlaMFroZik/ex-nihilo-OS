@@ -312,6 +312,18 @@ static void test_write_new(void)
 
     fat16_file_t f;
 
+    /* Full-width 8.3 names must fit together with their NUL terminator. */
+    int name_rc = fat16_open(&vol, "/READONLY.ELF",
+                             FAT16_O_WRONLY | FAT16_O_CREAT, &f);
+    check(name_rc == FAT16_OK,
+          "8.3 component with 8-character base and 3-character extension fits");
+    if (name_rc == FAT16_OK) {
+        check(fat16_close(&vol, &f) == FAT16_OK,
+              "maximum-length 8.3 file closes");
+        check(fat16_unlink(&vol, "/READONLY.ELF") == FAT16_OK,
+              "maximum-length 8.3 file can be removed");
+    }
+
     /* новый файл в корне */
     check(fat16_open(&vol, "/NEW.TXT", FAT16_O_WRONLY | FAT16_O_CREAT, &f) == FAT16_OK,
           "создание NEW.TXT");
