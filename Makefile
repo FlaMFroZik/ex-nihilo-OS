@@ -27,7 +27,7 @@ STAGE2_SECTORS := 4
 KERNEL_LBA     := $(shell expr 1 + $(STAGE2_SECTORS))
 IMAGE       := $(BUILD)/os.img
 # FAT16 занимает весь образ после этого сектора. 128 = 1 (boot)
-# + 4 (boot2) + 123 сектора до FAT16; загрузчик выделяет ядру 120 секторов = 60 КиБ.
+# + 4 (boot2) + 123 сектора запаса под ядро (загрузчик читает 96 секторов = 48 КиБ).
 # Должно совпадать с EXNIHILO_FAT_LBA в hal/ata.h и FAT_BASE_LBA в tools/mkfatimg.py.
 FAT_BASE_LBA := 128
 
@@ -97,8 +97,8 @@ $(BUILD)/%.elf: $(BUILD)/asm/programs/start.o $(BUILD)/c/programs/%.o programs/u
 # --- плоский образ ядра (linker.ld: OUTPUT_FORMAT("binary"), точка входа 0x10000) ---
 $(KERNEL_BIN): $(ASM_OBJS) $(C_OBJS) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJS) $(C_OBJS)
-	@test `stat -c%s $@` -le 61440 || \
-	  (echo "error: kernel.bin exceeds the 60 KiB the bootloader loads" && rm -f $@ && exit 1)
+	@test `stat -c%s $@` -le 49152 || \
+	  (echo "error: kernel.bin exceeds the 48 KiB the bootloader loads" && rm -f $@ && exit 1)
 	@echo "built $@ (`stat -c%s $@` bytes)"
 
 # --- образ HDD 16 МиБ: boot + boot2 + kernel + FAT16 ---
@@ -218,5 +218,5 @@ $(BUILD)/tests/spawn_%.o: tests/spawn_%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 .PHONY: shelltest
-shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf
-	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf
+shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf
+	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf

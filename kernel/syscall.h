@@ -47,11 +47,10 @@
 #define SYS_PTHREAD_YIELD  18
 #define SYS_PTHREAD_SELF   19
 #define SYS_PTHREAD_DETACH 20
-#define SYS_FORK           21  /* -ENOSYS: process cloning is not implemented */
-#define SYS_WAITPID        22  /* -ENOSYS: child status API is not implemented */
+#define SYS_FORK           21  /* reserved: -ENOSYS until address spaces exist */
+#define SYS_WAITPID        22  /* reserved: -ENOSYS */
 #define SYS_GETPID         23
-#define SYS_KSPAWN_BG      24 /* isolated async ELF process; returns PID */
-#define SYS_MAX            25
+#define SYS_MAX            24
 
 /* --- Сторона Ring 0 (вызывает kmain) --- */
 
@@ -108,9 +107,6 @@ static inline int32_t sys_execve(const char *path, char *const argv[],
 
 static inline int32_t sys_spawn(const char *path, char *const argv[])
 { return syscall5(SYS_KSPAWN, (uint32_t)path, (uint32_t)argv, 0, 0, 0); }
-static inline int32_t sys_spawn_background(const char *path,
-                                           char *const argv[])
-{ return syscall5(SYS_KSPAWN_BG, (uint32_t)path, (uint32_t)argv, 0, 0, 0); }
 
 static inline int32_t sys_pthread_create(uint32_t *id, void *(*start)(void *),
                                          void *arg, int detached)

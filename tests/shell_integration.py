@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-qemu, image, hello, fault, chain, memory, readonly, pthread, background = sys.argv[1:]
+qemu, image, hello, fault, chain, memory, readonly, pthread = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     disk = os.path.join(temp, "disk.img")
     shutil.copyfile(image, disk)
@@ -16,8 +16,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     for src, dst in ((hello, "::HELLO.ELF"), (hello, "::DIR1/HELLO.ELF"),
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
-                     (pthread, "::PTHREAD.ELF"),
-                     (background, "::BACKGROUND.ELF")):
+                     (pthread, "::PTHREAD.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
     with open(oversized, "wb") as out:
@@ -28,10 +27,9 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                              "-no-reboot"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.STDOUT)
     pending = b""
-    transcript = b""
 
     def until_prompt():
-        global pending, transcript
+        global pending
         deadline = time.monotonic() + 30
         while b"$ " not in pending:
             if time.monotonic() > deadline:
@@ -43,7 +41,6 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                     raise AssertionError(f"QEMU exited: {pending[-2000:]!r}")
                 pending += part
         result, pending = pending.split(b"$ ", 1)
-        transcript += result
         return result.decode("ascii", errors="replace").replace("\r", "")
 
     def command(line, expected, forbidden=None):
@@ -55,21 +52,6 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         if forbidden and forbidden in result:
             raise AssertionError(f"{line!r}: unexpected {forbidden!r} in {result!r}")
         print(f"  [ok] {line}")
-
-    def wait_output(marker, timeout=20):
-        global pending
-        target = marker.encode()
-        deadline = time.monotonic() + timeout
-        while target not in pending and target not in transcript:
-            if time.monotonic() > deadline:
-                raise AssertionError(f"timed out waiting for {marker!r}: {pending[-2000:]!r}")
-            ready, _, _ = select.select([proc.stdout], [], [], 0.2)
-            if ready:
-                part = os.read(proc.stdout.fileno(), 65536)
-                if not part:
-                    raise AssertionError(f"QEMU exited before {marker!r}")
-                pending += part
-        print(f"  [ok] background output: {marker.strip()}")
 
     try:
         boot_output = until_prompt()
@@ -94,11 +76,6 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("echo $?", "\n240\n")
         command("pthread", "pthread create/join/yield and process API checks passed\n")
         command("echo $?", "\n0\n")
-        command("background 1 &", "[background pid ")
-        command("background 2 &", "[background pid ")
-        command("echo foreground-continues", "foreground-continues\n")
-        wait_output("isolated background process 1 completed\n")
-        wait_output("isolated background process 2 completed\n")
         command("large", "executable exceeds 64 KiB")
         command("echo $?", "\n126\n")
         command("hello.txt", "invalid or unsupported ELF")

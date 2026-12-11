@@ -99,10 +99,6 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
         if (!sched_exec_allowed())
             return -16;
         return kspawn((const char *)a1, (char *const *)a2);
-    case SYS_KSPAWN_BG:
-        if (!user_string_valid(a1, USER_PATH_MAX) || !user_vector_valid(a2))
-            return FAT16_ERR_INVAL;
-        return kspawn_background((const char *)a1, (char *const *)a2);
     /* The physical allocator is a kernel-internal interface. Exposing raw
      * physical addresses here would let a process free page-table/kernel
      * allocations and would not provide an isolated user mapping. */
@@ -112,25 +108,14 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
     case SYS_KCLEAR:
         syscall_clear_screen();
         return 0;
-    case SYS_KGETC: {
-        /* kbd_getc polls hardware. Keep timer preemption enabled while the
-         * shell waits so detached user processes continue to run. */
-        int preempt = sched_timer_enabled();
-        if (preempt)
-            __asm__ volatile ("sti" ::: "memory");
-        int c = kbd_getc();
-        if (preempt)
-            __asm__ volatile ("cli" ::: "memory");
-        return c;
-    }
+    case SYS_KGETC:
+        return kbd_getc();
     case SYS_KREADDIR:
         if (!user_string_valid(a1, USER_PATH_MAX) ||
             !paging_user_range(a3, sizeof(fat16_dirent_t), 1))
             return FAT16_ERR_INVAL;
         return kreaddir((const char *)a1, a2, (fat16_dirent_t *)a3);
     case SYS_PTHREAD_CREATE: {
-        if (sched_current_pid() != 1)
-            return -38;             /* process-local thread ownership not yet exposed */
         if (a4 > 1 || !paging_user_range(a3, sizeof(uint32_t), 1))
             return FAT16_ERR_INVAL;
         int tid = sched_create_user(a1, (void *)a2, (int)a4);
@@ -154,9 +139,9 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
         return sched_detach(a1);
     case SYS_FORK:
     case SYS_WAITPID:
-        return -38;                 /* -ENOSYS: background child status is not exposed */
+        return -38;                 /* -ENOSYS: no per-process address spaces */
     case SYS_GETPID:
-        return (int32_t)sched_current_pid();
+        return 1;                   /* one process image in this kernel */
     default:
         return FAT16_ERR_INVAL;
     }

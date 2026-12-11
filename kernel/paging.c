@@ -16,7 +16,6 @@
  * поэтому каталог выделяем с запасом и ровняем адрес руками. */
 static uint32_t pd_storage[1024 + 1024];
 static uint32_t *page_directory;
-static uint32_t *kernel_page_directory;
 static int paging_on;
 
 static uint32_t fault_addr, fault_err;
@@ -35,11 +34,11 @@ static void invlpg(uint32_t vaddr)
         __asm__ volatile ("invlpg (%0)" :: "r"(vaddr) : "memory");
 }
 
-static uint32_t *table_for_directory(uint32_t *directory, uint32_t vaddr,
-                                     int create)
+static uint32_t *table_for(uint32_t vaddr, int create)
 {
     uint32_t pdi = vaddr >> 22;
-    if ((directory[pdi] & PTE_PRESENT) == 0) {
+
+    if ((page_directory[pdi] & PTE_PRESENT) == 0) {
         if (!create)
             return NULL;
         uint32_t *tbl = pmm_alloc();
@@ -47,112 +46,31 @@ static uint32_t *table_for_directory(uint32_t *directory, uint32_t vaddr,
             return NULL;
         for (int i = 0; i < 1024; i++)
             tbl[i] = 0;
-        directory[pdi] = (uint32_t)(uintptr_t)tbl |
-                         PTE_PRESENT | PTE_RW | PTE_USER;
+        /* PDE сразу ставим максимально разрешающей: финальную
+         * защиту определяет PTE, а не PDE. */
+        page_directory[pdi] = (uint32_t)(uintptr_t)tbl |
+                              PTE_PRESENT | PTE_RW | PTE_USER;
     }
-    return (uint32_t *)(uintptr_t)(directory[pdi] & PAGE_MASK);
-}
-
-static uint32_t *table_for(uint32_t vaddr, int create)
-{
-    return table_for_directory(page_directory, vaddr, create);
-}
-
-void paging_map_in(uint32_t *directory, uint32_t vaddr, uint32_t paddr,
-                   uint32_t size, int user, int writable)
-{
-    if (directory == NULL || size == 0 ||
-        (uint64_t)vaddr + size > 0x100000000ull ||
-        (uint64_t)paddr + size > 0x100000000ull)
-        return;
-
-    uint32_t first_va = vaddr & PAGE_MASK;
-    uint32_t first_pa = paddr & PAGE_MASK;
-    uint32_t last_va = (uint32_t)(((uint64_t)vaddr + size - 1) & PAGE_MASK);
-    for (uint32_t va = first_va, pa = first_pa;; va += PAGE_SIZE, pa += PAGE_SIZE) {
-        uint32_t *tbl = table_for_directory(directory, va, 1);
-        if (tbl != NULL) {
-            uint32_t pdi = va >> 22;
-            directory[pdi] |= PTE_PRESENT | PTE_RW;
-            if (user)
-                directory[pdi] |= PTE_USER;
-            tbl[(va >> 12) & 0x3FF] = (pa & PAGE_MASK) | PTE_PRESENT |
-                (writable ? PTE_RW : 0) | (user ? PTE_USER : 0);
-            if (directory == page_directory)
-                invlpg(va);
-        }
-        if (va == last_va)
-            break;
-    }
+    return (uint32_t *)(uintptr_t)(page_directory[pdi] & PAGE_MASK);
 }
 
 void paging_map(uint32_t vaddr, uint32_t size, int user, int writable)
 {
-    paging_map_in(page_directory, vaddr, vaddr, size, user, writable);
-}
+    if (size == 0 || (uint64_t)vaddr + size > 0x100000000ull)
+        return;
+    uint32_t first = vaddr & PAGE_MASK;
+    uint32_t last = (uint32_t)(((uint64_t)vaddr + size - 1) & PAGE_MASK);
 
-uint32_t *paging_current_directory(void)
-{
-    return page_directory;
-}
-
-uint32_t *paging_directory_create_user(void)
-{
-    if (page_directory == NULL)
-        return NULL;
-
-    uint32_t *directory = pmm_alloc();
-    if (directory == NULL)
-        return NULL;
-    for (uint32_t i = 0; i < 1024; i++)
-        directory[i] = 0;
-
-    for (uint32_t pdi = 0; pdi < 1024; pdi++) {
-        uint32_t source_pde = page_directory[pdi];
-        if ((source_pde & PTE_PRESENT) == 0)
-            continue;
-        uint32_t *source = (uint32_t *)(uintptr_t)(source_pde & PAGE_MASK);
-        uint32_t *copy = pmm_alloc();
-        if (copy == NULL) {
-            paging_directory_destroy(directory);
-            return NULL;
+    for (uint32_t va = first;; va += PAGE_SIZE) {
+        uint32_t *tbl = table_for(va, 1);
+        if (tbl != NULL) {
+            tbl[(va >> 12) & 0x3FF] = va | PTE_PRESENT |
+                (writable ? PTE_RW : 0) | (user ? PTE_USER : 0);
+            invlpg(va);
         }
-        for (uint32_t i = 0; i < 1024; i++)
-            copy[i] = source[i] & ~PTE_USER;
-        directory[pdi] = (uint32_t)(uintptr_t)copy |
-                         (source_pde & 0xFFFu) | PTE_PRESENT | PTE_RW | PTE_USER;
+        if (va == last)
+            break;
     }
-
-    /* Only share immutable user-mode trampoline code. Per-process ELF data
-     * and writable user BSS must never be inherited from the parent. */
-    extern uint8_t user_text_start[];
-    extern uint8_t user_text_end[];
-    uint32_t start = (uint32_t)(uintptr_t)user_text_start;
-    uint32_t end = (uint32_t)(uintptr_t)user_text_end;
-    if (end > start)
-        paging_map_in(directory, start, start, end - start, 1, 0);
-    return directory;
-}
-
-void paging_directory_destroy(uint32_t *directory)
-{
-    if (directory == NULL || directory == kernel_page_directory ||
-        directory == page_directory)
-        return;
-    for (uint32_t pdi = 0; pdi < 1024; pdi++) {
-        if (directory[pdi] & PTE_PRESENT)
-            pmm_free((void *)(uintptr_t)(directory[pdi] & PAGE_MASK));
-    }
-    pmm_free(directory);
-}
-
-void paging_switch_directory(uint32_t *directory)
-{
-    if (directory == NULL || directory == page_directory)
-        return;
-    page_directory = directory;
-    __asm__ volatile ("mov %0, %%cr3" :: "r"((uint32_t)(uintptr_t)directory)
-                      : "memory");
 }
 
 int paging_user_range(uint32_t addr, uint32_t size, int write)
@@ -228,7 +146,6 @@ void paging_init(void)
         "mov %%eax, %%cr0\n"
         :: "r"((uint32_t)(uintptr_t)page_directory) : "eax", "memory");
     paging_on = 1;
-    kernel_page_directory = page_directory;
 }
 
 /* --- #PF: вызывается из asm-входа (kernel/syscall.asm) --- */
