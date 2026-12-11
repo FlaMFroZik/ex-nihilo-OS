@@ -47,6 +47,10 @@ int kexists(const char *path);
 uint32_t kfree_clusters(void);
 uint32_t ktotal_clusters(void);
 
+/* Kernel-internal bypass used only to persist filesystem security metadata. */
+int kapi_write_system_file(const char *path, const void *data, uint32_t length);
+void kapi_close_process_fds(uint32_t pid);
+
 /* --- Физическая память --- */
 void *kpmm_alloc(void);
 void kpmm_free(void *addr);

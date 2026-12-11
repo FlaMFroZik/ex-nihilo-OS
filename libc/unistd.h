@@ -6,6 +6,13 @@
 #include "kernel/syscall.h"
 
 typedef int32_t pid_t;
+typedef uint32_t uid_t;
+typedef uint32_t gid_t;
+
+static inline uid_t getuid(void)
+{ return (uid_t)sys_getuid(); }
+static inline gid_t getgid(void)
+{ return (gid_t)sys_getgid(); }
 
 /* errno follows the usual POSIX convention for process APIs. fork/waitpid
  * remain unavailable even though the shell can launch isolated ELF jobs. */

@@ -4,6 +4,7 @@
 #include "kernel/exec.h"
 #include "kernel/paging.h"
 #include "kernel/scheduler.h"
+#include "kernel/security.h"
 #include "hal/video.h"
 #include "hal/kbd.h"
 
@@ -157,6 +158,29 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
         return -38;                 /* -ENOSYS: background child status is not exposed */
     case SYS_GETPID:
         return (int32_t)sched_current_pid();
+    case SYS_KLOGIN:
+        if (!user_string_valid(a1, USER_ARG_MAX) ||
+            !user_string_valid(a2, USER_ARG_MAX))
+            return FAT16_ERR_INVAL;
+        return ksecurity_login((const char *)a1, (const char *)a2);
+    case SYS_GETUID:
+        return (int32_t)ksecurity_uid();
+    case SYS_GETGID:
+        return (int32_t)ksecurity_gid();
+    case SYS_KCHMOD:
+        if (!user_string_valid(a1, USER_PATH_MAX))
+            return FAT16_ERR_INVAL;
+        return ksecurity_chmod((const char *)a1, a2);
+    case SYS_KPASSWD:
+        if (!user_string_valid(a1, USER_ARG_MAX) ||
+            !user_string_valid(a2, USER_ARG_MAX))
+            return FAT16_ERR_INVAL;
+        return ksecurity_change_password((const char *)a1,
+                                         (const char *)a2);
+    case SYS_KCHOWN:
+        if (!user_string_valid(a1, USER_PATH_MAX))
+            return FAT16_ERR_INVAL;
+        return ksecurity_chown((const char *)a1, a2, a3);
     default:
         return FAT16_ERR_INVAL;
     }

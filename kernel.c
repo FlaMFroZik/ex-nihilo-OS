@@ -11,6 +11,7 @@
 #include "kernel/exec.h"
 #include "kernel/paging.h"
 #include "kernel/scheduler.h"
+#include "kernel/security.h"
 
 /* Регион user-кода внутри ядра (linker.ld): его страницы paging
  * помечает User, всё остальное ядро остаётся Supervisor. */
@@ -615,6 +616,7 @@ void kmain(void)
     if (mrc != FAT16_OK) {
         emit_dec("kmount failed, rc ", (uintptr_t)(int32_t)mrc, " - syscall demo skipped.");
     } else {
+        ksecurity_init();               /* /etc accounts and FAT ACL metadata */
         kexec_init();                   /* loader state before first exec */
         syscall_cpu_init();             /* GDT(user/TSS) + IDT[0x80] */
         paging_init();                  /* защита памяти: CR0.PG|WP */

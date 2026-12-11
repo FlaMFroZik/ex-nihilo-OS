@@ -1,16 +1,33 @@
 #include "kernel/kapi.h"
+#include "kernel/security.h"
+#include "kernel/scheduler.h"
 #include "hal/ata.h"
+#include "hal/kbd.h"
 #include "hal/pmm.h"
+#include "hal/video.h"
 
-/* Глобальное состояние ядра для ФС: том монтируется один раз,
- * дальше kopen()/kread()/... работают без параметра vol — как
- * open()/read() в обычном ядре, где том спрятан за fd. */
+/* Kernel VFS boundary: FAT16 files and a small set of synthetic devices. */
 static blockdev_t     k_disk;
 static fat16_volume_t k_vol;
 static int            k_mounted;
 
 #define K_MAX_FDS 16
-static fat16_file_t k_fds[K_MAX_FDS];
+#define K_PATH_MAX 128
+#define K_FD_FILE    0
+#define K_FD_NULL    1
+#define K_FD_ZERO    2
+#define K_FD_CONSOLE 3
+#define K_FD_FB      4
+
+typedef struct {
+    int used;
+    int kind;
+    int flags;
+    uint32_t owner_pid;
+    uint32_t position;
+    fat16_file_t file;
+} kfd_t;
+static kfd_t k_fds[K_MAX_FDS];
 
 int kmount(void)
 {
@@ -26,59 +43,237 @@ int kmount(void)
 
 int kis_mounted(void) { return k_mounted; }
 
-static fat16_file_t *kfd(int fd)
+static kfd_t *kfd(int fd)
 {
-    if (!k_mounted || fd < 0 || fd >= K_MAX_FDS || !k_fds[fd].used)
+    if (!k_mounted || fd < 0 || fd >= K_MAX_FDS || !k_fds[fd].used ||
+        k_fds[fd].owner_pid != sched_current_pid())
         return NULL;
     return &k_fds[fd];
 }
 
+static int path_equal_ci(const char *a, const char *b)
+{
+    while (*a && *b) {
+        char ca = *a, cb = *b;
+        if (ca >= 'a' && ca <= 'z') ca = (char)(ca - 'a' + 'A');
+        if (cb >= 'a' && cb <= 'z') cb = (char)(cb - 'a' + 'A');
+        if (ca != cb) return 0;
+        a++; b++;
+    }
+    return *a == *b;
+}
+
+static int device_kind(const char *path)
+{
+    if (path_equal_ci(path, "/dev/null")) return K_FD_NULL;
+    if (path_equal_ci(path, "/dev/zero")) return K_FD_ZERO;
+    if (path_equal_ci(path, "/dev/console") || path_equal_ci(path, "/dev/tty"))
+        return K_FD_CONSOLE;
+    if (path_equal_ci(path, "/dev/fb0")) return K_FD_FB;
+    return -1;
+}
+
+static int allocate_fd(int kind, int flags)
+{
+    for (int fd = 0; fd < K_MAX_FDS; fd++) {
+        if (k_fds[fd].used) continue;
+        k_fds[fd].used = 1;
+        k_fds[fd].kind = kind;
+        k_fds[fd].flags = flags;
+        k_fds[fd].owner_pid = sched_current_pid();
+        k_fds[fd].position = 0;
+        return fd;
+    }
+    return FAT16_ERR_NOMEM;
+}
+
+static int parent_path(const char *path, char *out)
+{
+    unsigned int len = 0;
+    while (path[len] && len + 1 < K_PATH_MAX) len++;
+    if (path[len]) return FAT16_ERR_INVAL;
+    while (len > 1 && path[len - 1] != '/') len--;
+    if (len > 1) len--;
+    if (len == 0) len = 1;
+    for (unsigned int i = 0; i < len; i++) out[i] = path[i];
+    out[len] = '\0';
+    return FAT16_OK;
+}
+
 int kopen(const char *path, int flags)
 {
-    if (!k_mounted || path == NULL)
+    if (!k_mounted || path == NULL || (flags & 3) == 3)
         return FAT16_ERR_INVAL;
+
+    int device = device_kind(path);
+    if (device >= 0) {
+        if (flags & ~(FAT16_O_RDONLY | FAT16_O_WRONLY | FAT16_O_RDWR))
+            return FAT16_ERR_INVAL;
+        if (device == K_FD_FB && video_framebuffer() == 0)
+            return FAT16_ERR_IO;
+        return allocate_fd(device, flags);
+    }
+
+    int exists = fat16_exists(&k_vol, path);
+    if (ksecurity_ready()) {
+        char parent[K_PATH_MAX];
+        if (parent_path(path, parent) < 0 ||
+            !ksecurity_check(parent, KSEC_EXEC))
+            return -13;
+        if (exists) {
+            unsigned int need = (flags & FAT16_O_RDWR) == FAT16_O_RDWR
+                                    ? KSEC_READ | KSEC_WRITE
+                                    : ((flags & FAT16_O_WRONLY) ? KSEC_WRITE : KSEC_READ);
+            if (!ksecurity_check(path, need)) return -13;
+        } else if ((flags & FAT16_O_CREAT) &&
+                   !ksecurity_check(parent, KSEC_WRITE | KSEC_EXEC)) {
+            return -13;
+        }
+    }
+
     for (int fd = 0; fd < K_MAX_FDS; fd++) {
-        if (k_fds[fd].used)
-            continue;
-        int rc = fat16_open(&k_vol, path, flags, &k_fds[fd]);
-        return (rc == FAT16_OK) ? fd : rc;
+        if (k_fds[fd].used) continue;
+        int rc = fat16_open(&k_vol, path, flags, &k_fds[fd].file);
+        if (rc != FAT16_OK) return rc;
+        k_fds[fd].used = 1;
+        k_fds[fd].kind = K_FD_FILE;
+        k_fds[fd].flags = flags;
+        k_fds[fd].owner_pid = sched_current_pid();
+        k_fds[fd].position = 0;
+        if (!exists && (flags & FAT16_O_CREAT))
+            ksecurity_register_file(path);
+        return fd;
     }
     return FAT16_ERR_NOMEM;
 }
 
 int kclose(int fd)
 {
-    fat16_file_t *f = kfd(fd);
-    return f ? fat16_close(&k_vol, f) : FAT16_ERR_INVAL;
+    kfd_t *f = kfd(fd);
+    if (!f) return FAT16_ERR_INVAL;
+    int rc = f->kind == K_FD_FILE ? fat16_close(&k_vol, &f->file) : FAT16_OK;
+    f->used = 0;
+    return rc;
+}
+
+void kapi_close_process_fds(uint32_t pid)
+{
+    for (int fd = 0; fd < K_MAX_FDS; fd++) {
+        kfd_t *f = &k_fds[fd];
+        if (!f->used || f->owner_pid != pid) continue;
+        if (f->kind == K_FD_FILE) (void)fat16_close(&k_vol, &f->file);
+        f->used = 0;
+    }
 }
 
 int kread(int fd, void *buf, uint32_t count)
 {
-    fat16_file_t *f = kfd(fd);
-    return f ? fat16_read(&k_vol, f, buf, count) : FAT16_ERR_INVAL;
+    kfd_t *f = kfd(fd);
+    if (!f || (!buf && count)) return FAT16_ERR_INVAL;
+    if ((f->flags & 3) == FAT16_O_WRONLY) return -9;
+    if (f->kind == K_FD_FILE) return fat16_read(&k_vol, &f->file, buf, count);
+    if (f->kind == K_FD_NULL) return 0;
+    if (f->kind == K_FD_ZERO) {
+        uint8_t *out = buf;
+        for (uint32_t i = 0; i < count; i++) out[i] = 0;
+        f->position += count;
+        return (int)count;
+    }
+    if (f->kind == K_FD_CONSOLE) {
+        char *out = buf;
+        uint32_t n = 0;
+        int preempt = sched_timer_enabled();
+        if (preempt) __asm__ volatile ("sti" ::: "memory");
+        while (n < count) {
+            int c = kbd_getc();
+            if (c == '\r') c = '\n';
+            out[n++] = (char)c;
+            if (c == '\n') break;
+        }
+        if (preempt) __asm__ volatile ("cli" ::: "memory");
+        f->position += n;
+        return (int)n;
+    }
+    if (f->kind == K_FD_FB) {
+        uint32_t size = video_framebuffer_size();
+        if (f->position >= size) return 0;
+        if (count > size - f->position) count = size - f->position;
+        volatile uint8_t *src = (volatile uint8_t *)(uintptr_t)
+                                (video_framebuffer() + f->position);
+        uint8_t *out = buf;
+        for (uint32_t i = 0; i < count; i++) out[i] = src[i];
+        f->position += count;
+        return (int)count;
+    }
+    return FAT16_ERR_INVAL;
 }
 
 int kwrite(int fd, const void *buf, uint32_t count)
 {
-    fat16_file_t *f = kfd(fd);
-    return f ? fat16_write(&k_vol, f, buf, count) : FAT16_ERR_INVAL;
+    kfd_t *f = kfd(fd);
+    if (!f || (!buf && count)) return FAT16_ERR_INVAL;
+    if ((f->flags & 3) == FAT16_O_RDONLY) return -9;
+    if (f->kind == K_FD_FILE) return fat16_write(&k_vol, &f->file, buf, count);
+    if (f->kind == K_FD_NULL || f->kind == K_FD_ZERO) return (int)count;
+    if (f->kind == K_FD_CONSOLE) {
+        const uint8_t *in = buf;
+        for (uint32_t i = 0; i < count; i++) {
+            char text[2] = {(char)in[i], '\0'};
+            if (text[0]) kprint(text);
+            else kprint(" ");
+        }
+        f->position += count;
+        return (int)count;
+    }
+    if (f->kind == K_FD_FB) {
+        uint32_t size = video_framebuffer_size();
+        if (f->position >= size) return 0;
+        if (count > size - f->position) count = size - f->position;
+        volatile uint8_t *dst = (volatile uint8_t *)(uintptr_t)
+                                (video_framebuffer() + f->position);
+        const uint8_t *in = buf;
+        for (uint32_t i = 0; i < count; i++) dst[i] = in[i];
+        f->position += count;
+        return (int)count;
+    }
+    return FAT16_ERR_INVAL;
 }
 
 int kseek(int fd, uint32_t offset, int whence)
 {
-    fat16_file_t *f = kfd(fd);
-    return f ? fat16_seek(&k_vol, f, offset, whence) : FAT16_ERR_INVAL;
+    kfd_t *f = kfd(fd);
+    if (!f) return FAT16_ERR_INVAL;
+    if (f->kind == K_FD_FILE) return fat16_seek(&k_vol, &f->file, offset, whence);
+    if (f->kind == K_FD_FB) {
+        uint32_t base = whence == 0 ? 0 : (whence == 1 ? f->position :
+                         (whence == 2 ? video_framebuffer_size() : 0xFFFFFFFFu));
+        if (base == 0xFFFFFFFFu || offset > video_framebuffer_size() - base)
+            return FAT16_ERR_INVAL;
+        f->position = base + offset;
+        return (int)f->position;
+    }
+    return FAT16_ERR_INVAL;
 }
 
 int kunlink(const char *path)
 {
-    return (k_mounted && path) ? fat16_unlink(&k_vol, path) : FAT16_ERR_INVAL;
+    if (!k_mounted || !path) return FAT16_ERR_INVAL;
+    if (ksecurity_ready()) {
+        char parent[K_PATH_MAX];
+        if (!ksecurity_check(path, KSEC_WRITE) || parent_path(path, parent) < 0 ||
+            !ksecurity_check(parent, KSEC_WRITE | KSEC_EXEC)) return -13;
+    }
+    int rc = fat16_unlink(&k_vol, path);
+    if (rc == FAT16_OK) ksecurity_forget_file(path);
+    return rc;
 }
 
 int kreaddir(const char *path, uint32_t index, fat16_dirent_t *out)
 {
-    return (k_mounted && path && out) ? fat16_readdir(&k_vol, path, index, out)
-                                      : FAT16_ERR_INVAL;
+    if (!k_mounted || !path || !out) return FAT16_ERR_INVAL;
+    if (ksecurity_ready() && !ksecurity_check(path, KSEC_READ | KSEC_EXEC))
+        return -13;
+    return fat16_readdir(&k_vol, path, index, out);
 }
 
 int kexists(const char *path)
@@ -88,6 +283,24 @@ int kexists(const char *path)
 
 uint32_t kfree_clusters(void)  { return k_mounted ? fat16_free_clusters(&k_vol) : 0; }
 uint32_t ktotal_clusters(void) { return k_mounted ? fat16_total_clusters(&k_vol) : 0; }
+
+int kapi_write_system_file(const char *path, const void *data, uint32_t length)
+{
+    if (!k_mounted || !path || (!data && length)) return FAT16_ERR_INVAL;
+    fat16_file_t file;
+    int rc = fat16_open(&k_vol, path,
+                        FAT16_O_WRONLY | FAT16_O_CREAT | FAT16_O_TRUNC, &file);
+    if (rc != FAT16_OK) return rc;
+    uint32_t done = 0;
+    while (done < length) {
+        int n = fat16_write(&k_vol, &file, (const uint8_t *)data + done,
+                            length - done);
+        if (n <= 0) { rc = n < 0 ? n : FAT16_ERR_IO; break; }
+        done += (uint32_t)n;
+    }
+    int close_rc = fat16_close(&k_vol, &file);
+    return rc == FAT16_OK ? close_rc : rc;
+}
 
 void *kpmm_alloc(void)           { return pmm_alloc(); }
 void kpmm_free(void *addr)       { pmm_free(addr); }

@@ -53,7 +53,8 @@ except ImportError:
 KERNEL_START = 0x10000
 STAGE2_SECTORS = 4
 KERNEL_LBA = 1 + STAGE2_SECTORS
-FAT_LBA = 64
+FAT_LBA = 128
+KERNEL_SECTORS = 120
 GDT_ADDR = 0x800
 
 # --- искусственный VBE: 1024x768x32, линейный буфер в 0xE0000000 ---
@@ -188,8 +189,9 @@ def main():
     img = open(sys.argv[1], "rb").read()
     kernel = open(sys.argv[2], "rb").read()
 
-    if len(kernel) > 64 * 512:
-        sys.exit("bootemu: ядро больше 64 секторов, загрузчик его не прочитает")
+    if len(kernel) > KERNEL_SECTORS * 512:
+        sys.exit("bootemu: ядро больше %d секторов, загрузчик его не прочитает"
+                 % KERNEL_SECTORS)
 
     disk = Disk(img)
     # Геометрия диска, которую «отдаёт BIOS». Умышленно НЕ 18/2 (как у
@@ -469,9 +471,9 @@ def main():
 
     got = bytes(mu.mem_read(KERNEL_START, len(kernel)))
     check(got == kernel, "ядро в 0x10000 побайтово равно kernel.bin")
-    check(len(reads) == STAGE2_SECTORS + 64,
-          "прочитано %d сектора второго этапа + 64 сектора ядра (всего %d)"
-          % (STAGE2_SECTORS, len(reads)))
+    check(len(reads) == STAGE2_SECTORS + KERNEL_SECTORS,
+          "прочитано %d сектора второго этапа + %d секторов ядра (всего %d)"
+          % (STAGE2_SECTORS, KERNEL_SECTORS, len(reads)))
     if FAILED:
         return report()
 

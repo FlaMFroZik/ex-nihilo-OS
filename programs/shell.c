@@ -18,6 +18,7 @@
 #define MAX_ARGS 16
 
 static char cwd[PATH_MAX] = "/";
+static char current_user[16] = "root";
 static int last_status = 0;
 static int redir_fd = -1;
 
@@ -92,6 +93,34 @@ static void print_int(int v)
         v = -v;
     }
     print_u32((uint32_t)v);
+}
+
+static int read_auth_line(char *buf, int max, int echo)
+{
+    int len = 0;
+    for (;;) {
+        int c = sys_kgetc();
+        if (c == '\r') c = '\n';
+        if (c == '\n') {
+            buf[len] = '\0';
+            sys_kprint("\n");
+            return len;
+        }
+        if (c == '\b' || c == 127) {
+            if (len > 0) {
+                len--;
+                if (echo) sys_kprint("\b \b");
+            }
+            continue;
+        }
+        if (c >= 32 && c < 127 && len < max - 1) {
+            buf[len++] = (char)c;
+            if (echo) {
+                char ch[2] = {(char)c, '\0'};
+                sys_kprint(ch);
+            }
+        }
+    }
 }
 
 static void resolve_path(const char *arg, char *out, int max)
@@ -298,6 +327,120 @@ static int cmd_rm(int argc, char **argv)
     return status;
 }
 
+static int login_prompt(void)
+{
+    char name[32];
+    char password[64];
+    for (;;) {
+        sys_kprint("login: ");
+        read_auth_line(name, sizeof(name), 1);
+        sys_kprint("Password: ");
+        read_auth_line(password, sizeof(password), 0);
+        int rc = sys_klogin(name, password);
+        for (unsigned int i = 0; i < sizeof(password); i++) password[i] = 0;
+        if (rc >= 0) {
+            str_copy(current_user, name, sizeof(current_user));
+            sys_kprint("Welcome, ");
+            sys_kprint(current_user);
+            sys_kprint("\n");
+            int fd = sys_kopen("/etc/MOTD.TXT", FAT16_O_RDONLY);
+            if (fd >= 0) {
+                char buf[128];
+                int n;
+                while ((n = sys_kread(fd, buf, sizeof(buf) - 1)) > 0) {
+                    buf[n] = '\0';
+                    sys_kprint(buf);
+                }
+                sys_kclose(fd);
+            }
+            return 0;
+        }
+        sys_kprint("Login incorrect.\n");
+    }
+}
+
+static int parse_u32_arg(const char *s, uint32_t *value)
+{
+    uint32_t n = 0;
+    if (!s[0]) return 0;
+    for (int i = 0; s[i]; i++) {
+        if (s[i] < '0' || s[i] > '9') return 0;
+        uint32_t digit = (uint32_t)(s[i] - '0');
+        if (n > (0xFFFFFFFFu - digit) / 10u) return 0;
+        n = n * 10u + digit;
+    }
+    *value = n;
+    return 1;
+}
+
+static int cmd_chown(int argc, char **argv)
+{
+    uint32_t uid, gid;
+    if (argc != 4 || !parse_u32_arg(argv[1], &uid) ||
+        !parse_u32_arg(argv[2], &gid)) {
+        sys_kprint("usage: chown <uid> <gid> <path>\n");
+        return 1;
+    }
+    char path[PATH_MAX];
+    resolve_path(argv[3], path, PATH_MAX);
+    if (sys_kchown(path, uid, gid) < 0) {
+        sys_kprint("chown: root required, known uid/gid and existing path required\n");
+        return 1;
+    }
+    return 0;
+}
+
+static int cmd_passwd(int argc)
+{
+    if (argc != 1) {
+        sys_kprint("usage: passwd\n");
+        return 1;
+    }
+    char old_password[64], new_password[64];
+    sys_kprint("Current password: ");
+    read_auth_line(old_password, sizeof(old_password), 0);
+    sys_kprint("New password: ");
+    read_auth_line(new_password, sizeof(new_password), 0);
+    int rc = sys_kpasswd(old_password, new_password);
+    for (unsigned int i = 0; i < sizeof(old_password); i++) old_password[i] = 0;
+    for (unsigned int i = 0; i < sizeof(new_password); i++) new_password[i] = 0;
+    if (rc < 0) {
+        sys_kprint("passwd: authentication failed or update error\n");
+        return 1;
+    }
+    sys_kprint("Password changed.\n");
+    return 0;
+}
+
+static int cmd_chmod(int argc, char **argv)
+{
+    if (argc != 3) {
+        sys_kprint("usage: chmod <octal-mode> <path>\n");
+        return 1;
+    }
+    uint32_t mode = 0;
+    if (!argv[1][0]) return 1;
+    for (int i = 0; argv[1][i]; i++) {
+        if (argv[1][i] < '0' || argv[1][i] > '7') {
+            sys_kprint("chmod: mode must use octal digits (000-777)\n");
+            return 1;
+        }
+        mode = mode * 8u + (uint32_t)(argv[1][i] - '0');
+        if (mode > 0777u) {
+            sys_kprint("chmod: mode out of range\n");
+            return 1;
+        }
+    }
+    char path[PATH_MAX];
+    resolve_path(argv[2], path, PATH_MAX);
+    int rc = sys_kchmod(path, mode);
+    if (rc < 0) {
+        sys_kprint("chmod: permission denied or path not found\n");
+        return 1;
+    }
+    return 0;
+}
+
 static int cmd_help(void)
 {
     sys_kprint("GNU bash-like shell for ex-nihilo-OS\n");
@@ -307,6 +450,10 @@ static int cmd_help(void)
     sys_kprint("  cd [dir]        change directory\n");
     sys_kprint("  cat <file>...   print file contents\n");
     sys_kprint("  rm <path>...    remove files or directories\n");
+    sys_kprint("  chmod <mode> <path> change permissions (root/owner)\n");
+    sys_kprint("  passwd          change current account password\n");
+    sys_kprint("  chown <uid> <gid> <path> change owner/group (root only)\n");
+    sys_kprint("  login           switch account\n");
     sys_kprint("  echo [-n] ...   display a line of text ($?, $PWD)\n");
     sys_kprint("  clear           clear the terminal screen\n");
     sys_kprint("  uname           print system name\n");
@@ -368,7 +515,8 @@ static int is_builtin(const char *cmd)
 {
     const char *names[] = {"help", "pwd", "ls", "cd", "cat", "rm", "rmdir",
                            "echo", "clear", "uname", "whoami", "true",
-                           "false", "exit", 0};
+                           "false", "exit", "login", "chmod", "passwd",
+                           "chown", 0};
     for (int i = 0; names[i]; i++)
         if (str_eq(cmd, names[i])) return 1;
     return 0;
@@ -411,9 +559,18 @@ static int run_command(int argc, char **argv, int *should_exit,
         return 0;
     }
     if (str_eq(cmd, "whoami")) {
-        shell_print("user\n");
+        shell_print(current_user);
+        shell_print("\n");
         return 0;
     }
+    if (str_eq(cmd, "login"))
+        return login_prompt();
+    if (str_eq(cmd, "chmod"))
+        return cmd_chmod(argc, argv);
+    if (str_eq(cmd, "passwd"))
+        return cmd_passwd(argc);
+    if (str_eq(cmd, "chown"))
+        return cmd_chown(argc, argv);
     if (str_eq(cmd, "true"))
         return 0;
     if (str_eq(cmd, "false"))
@@ -595,12 +752,14 @@ int prog_main(int argc, char **argv)
     (void)argv;
 
     sys_kclear();
-    sys_kprint("ex-nihilo-OS bash-like shell (type 'help' for commands)\n");
+    sys_kprint("ex-nihilo-OS shell (type 'help' for commands)\n");
+    login_prompt();
 
     char line[LINE_MAX];
     int should_exit = 0;
     while (!should_exit) {
-        sys_kprint("user@ex-nihilo:");
+        sys_kprint(current_user);
+        sys_kprint("@ex-nihilo:");
         sys_kprint(cwd);
         sys_kprint("$ ");
 

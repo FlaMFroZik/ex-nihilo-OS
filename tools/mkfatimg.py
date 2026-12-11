@@ -63,6 +63,30 @@ def seeded_files():
         "MEDIA.BIN": bytes(((i * 7 + 13) & 0xFF)
                            for i in range(70000)),                # 35 кластеров
         "DIR1/NESTED.TXT": b"nested\n",
+        "ETC/PASSWD.TXT": (
+            b"root:0:0:/ROOT:/SHELL.ELF\n"
+            b"user:1000:1000:/HOME/USER:/SHELL.ELF\n"),
+        "ETC/GROUP.TXT": b"root:0:root\nusers:1000:user\n",
+        "ETC/SHADOW.TXT": b"root:20fd0e45\nuser:60785ef2\n",
+        "ETC/ACL.TXT": (
+            b"/:0:0:755\n/ETC:0:0:755\n/DEV:0:0:755\n"
+            b"/HOME:0:0:755\n/HOME/USER:1000:1000:755\n/ROOT:0:0:755\n"
+            b"/ETC/PASSWD.TXT:0:0:644\n/ETC/GROUP.TXT:0:0:644\n"
+            b"/ETC/SHADOW.TXT:0:0:600\n/ETC/ACL.TXT:0:0:600\n"
+            b"/ETC/MOTD.TXT:0:0:644\n/ETC/DEVICES.CFG:0:0:644\n"),
+        "ETC/MOTD.TXT": b"ex-nihilo-OS\nLocal users: root and user.\n",
+        "ETC/DEVICES.CFG": (
+            b"/dev/null  character  read-write\n"
+            b"/dev/zero  character  read-write\n"
+            b"/dev/console character read-write\n"
+            b"/dev/fb0  framebuffer read-write\n"),
+        "DEV/NULL": b"",
+        "DEV/ZERO": b"",
+        "DEV/CONSOLE": b"",
+        "DEV/TTY": b"",
+        "DEV/FB0": b"",
+        "HOME/USER/README.TXT": b"Personal files for user (uid 1000).\n",
+        "ROOT/README.TXT": b"Private root home directory.\n",
     }
 
 
@@ -96,9 +120,10 @@ def build_filesystem(fs_path, seeded):
     with tempfile.TemporaryDirectory(prefix="mkfatimg-") as stage:
         dirs = set()
         for name in seeded:
-            if "/" in name:
-                dirs.add(name.split("/")[0])
-        for d in sorted(dirs):
+            parts = name.split("/")[:-1]
+            for depth in range(1, len(parts) + 1):
+                dirs.add("/".join(parts[:depth]))
+        for d in sorted(dirs, key=lambda item: (item.count("/"), item)):
             run_mtool("mmd", ["-i", fs_path, "::" + d])
 
         for name, data in seeded.items():
@@ -142,7 +167,7 @@ def main():
         seeded[name] = open(elf_path, "rb").read()
 
     # 1. FAT16 через mtools — отдельным файлом: mtools пишет ФС от
-    #    нулевого смещения, а в образе ей положено жить с сектора 64.
+    #    нулевого смещения, а в образе ей положено жить с сектора 128.
     tmp_path = out_path + ".fat"
     try:
         build_filesystem(tmp_path, seeded)
@@ -151,7 +176,7 @@ def main():
         if os.path.exists(tmp_path):
             os.unlink(tmp_path)
 
-    # 2. Заготовка образа: boot + boot2 + ядро + FAT16 с сектора 64.
+    # 2. Заготовка образа: boot + boot2 + ядро + FAT16 с сектора 128.
     img = bytearray(IMAGE_BYTES)
     img[0:SECTOR] = boot
     img[SECTOR:SECTOR + len(boot2)] = boot2
