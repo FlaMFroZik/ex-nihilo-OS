@@ -87,7 +87,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
 
     def wait_output(marker, timeout=20):
         global pending
-        target = marker.encode()
+        target = marker.encode().replace(b"\n", b"\r\n")
         deadline = time.monotonic() + timeout
         while target not in pending and target not in transcript:
             if time.monotonic() > deadline:
