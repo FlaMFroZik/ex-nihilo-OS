@@ -7,8 +7,8 @@
 
 typedef int32_t pid_t;
 
-/* errno follows the usual POSIX convention for process APIs. The kernel
- * currently has one process address space; fork/waitpid report ENOSYS. */
+/* errno follows the usual POSIX convention for process APIs. fork/waitpid
+ * remain unavailable even though the shell can launch isolated ELF jobs. */
 static inline pid_t fork(void)
 {
     int32_t rc = sys_fork();

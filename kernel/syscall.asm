@@ -32,6 +32,7 @@ extern kexecve
 global idt_set_gate
 global page_fault_entry
 global tss_set_esp0
+global syscall_main_esp0
 global syscall_enable_user_preemption
 extern syscall_dispatch
 extern page_fault_note
@@ -119,6 +120,16 @@ idt_set_gate:
 tss_set_esp0:
     mov eax, [esp + 4]
     mov [tss + 4], eax
+    ret
+
+; Main user context can be a synchronous kspawn child on spawn_stack.
+syscall_main_esp0:
+    cmp dword [spawn_active], 0
+    jne .spawn_stack
+    mov eax, RING0_STACK_TOP
+    ret
+.spawn_stack:
+    mov eax, spawn_stack_top
     ret
 
 ; Enable IF in the EFLAGS image used by future user-mode iret frames.

@@ -7,7 +7,7 @@
  * Поддерживает:
  *   - приглашение user@ex-nihilo:<cwd>$
  *   - кавычки '...' и "...", комментарии #
- *   - разделители команд ; и &&
+ *   - разделители команд ;, && и запуск внешней ELF через &
  *   - переменные $? и $PWD
  *   - команды: pwd, ls, cd, cat, echo [-n], clear, help, exit,
  *              uname, whoami, true, false
@@ -315,13 +315,14 @@ static int cmd_help(void)
     sys_kprint("  help            show this help\n");
     sys_kprint("  exit            exit the shell\n");
     sys_kprint("  <program> [args]  run ELF in current directory (.ELF optional)\n");
-    sys_kprint("Syntax: quotes '...' \"...\", comments #, operators ; and &&\n");
+    sys_kprint("  <program> [args] &  launch an isolated background process\n");
+    sys_kprint("Syntax: quotes '...' \"...\", comments #, operators ;, &&, &\n");
     return 0;
 }
 
 /* FAT16 lookup is case-insensitive. Search the current directory, first by
  * the exact name and then with .ELF appended when no extension was given. */
-static int run_external(char **argv)
+static int run_external(char **argv, int background)
 {
     char path[PATH_MAX];
     resolve_path(argv[0], path, PATH_MAX);
@@ -345,13 +346,20 @@ static int run_external(char **argv)
         sys_kprint("bash: redirection for external programs is not supported\n");
         return 1;
     }
-    int rc = sys_spawn(path, argv);
+    int rc = background ? sys_spawn_background(path, argv)
+                        : sys_spawn(path, argv);
     if (rc < 0) {
         sys_kprint("bash: "); sys_kprint(argv[0]);
         if (rc == -8) sys_kprint(": invalid or unsupported ELF executable\n");
         else if (rc == -27) sys_kprint(": executable exceeds 64 KiB\n");
         else sys_kprint(": could not execute\n");
         return 126;
+    }
+    if (background) {
+        sys_kprint("[background pid ");
+        print_u32((uint32_t)rc);
+        sys_kprint("]\n");
+        return 0;
     }
     return rc;
 }
@@ -366,10 +374,15 @@ static int is_builtin(const char *cmd)
     return 0;
 }
 
-static int run_command(int argc, char **argv, int *should_exit)
+static int run_command(int argc, char **argv, int *should_exit,
+                       int background)
 {
     if (argc == 0)
         return last_status;
+    if (background && is_builtin(argv[0])) {
+        sys_kprint("bash: background execution requires an external ELF program\n");
+        return 2;
+    }
 
     const char *cmd = argv[0];
     if (str_eq(cmd, "help"))
@@ -410,7 +423,7 @@ static int run_command(int argc, char **argv, int *should_exit)
         return 0;
     }
 
-    return run_external(argv);
+    return run_external(argv, background);
 }
 
 static void eval_line(char *line, int *should_exit)
@@ -421,7 +434,7 @@ static void eval_line(char *line, int *should_exit)
     while (*p && !*should_exit) {
         char *argv[MAX_ARGS];
         int argc = 0;
-        int sep = 0; /* 0 = end, 1 = ';', 2 = '&&' */
+        int sep = 0; /* 0=end, 1=';', 2='&&', 3='&' */
 
         while (*p) {
             while (*p == ' ' || *p == '\t')
@@ -440,6 +453,11 @@ static void eval_line(char *line, int *should_exit)
                 sep = 2;
                 break;
             }
+            if (*p == '&') {
+                p++;
+                sep = 3;
+                break;
+            }
 
             if (argc >= MAX_ARGS - 1)
                 break;
@@ -454,7 +472,7 @@ static void eval_line(char *line, int *should_exit)
                     if (*p == q)
                         p++;
                 } else if (*p == ' ' || *p == '\t' || *p == ';' ||
-                           *p == '#' || (p[0] == '&' && p[1] == '&')) {
+                           *p == '#' || *p == '&') {
                     break;
                 } else {
                     *dst++ = *p++;
@@ -471,6 +489,13 @@ static void eval_line(char *line, int *should_exit)
                 *dst = '\0';
                 p += 2;
                 sep = 2;
+                argv[argc++] = arg;
+                break;
+            }
+            if (*p == '&') {
+                *dst = '\0';
+                p++;
+                sep = 3;
                 argv[argc++] = arg;
                 break;
             }
@@ -524,7 +549,8 @@ static void eval_line(char *line, int *should_exit)
                     goto next_cmd;
                 }
             }
-            last_status = run_command(clean_argc, argv, should_exit);
+            last_status = run_command(clean_argc, argv, should_exit,
+                                      sep == 3);
             if (redir_fd >= 0) {
                 sys_kclose(redir_fd);
                 redir_fd = -1;
