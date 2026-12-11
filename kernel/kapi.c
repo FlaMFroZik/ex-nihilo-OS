@@ -107,7 +107,13 @@ int kopen(const char *path, int flags)
 
     int device = device_kind(path);
     if (device >= 0) {
-        if (flags & ~(FAT16_O_RDONLY | FAT16_O_WRONLY | FAT16_O_RDWR))
+        /* Shell redirection opens targets with O_CREAT|O_TRUNC even when
+         * the target is a character device. Accept those harmless flags
+         * (and O_APPEND, which devices ignore) instead of rejecting device paths.
+         */
+        const int device_flags = FAT16_O_RDONLY | FAT16_O_WRONLY | FAT16_O_RDWR |
+                                 FAT16_O_CREAT | FAT16_O_TRUNC | FAT16_O_APPEND;
+        if (flags & ~device_flags)
             return FAT16_ERR_INVAL;
         if (device == K_FD_FB && video_framebuffer() == 0)
             return FAT16_ERR_IO;
