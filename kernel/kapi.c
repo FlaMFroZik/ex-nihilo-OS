@@ -18,6 +18,7 @@ static int            k_mounted;
 #define K_FD_ZERO    2
 #define K_FD_CONSOLE 3
 #define K_FD_FB      4
+#define K_FD_RANDOM  5
 
 typedef struct {
     int used;
@@ -28,6 +29,29 @@ typedef struct {
     fat16_file_t file;
 } kfd_t;
 static kfd_t k_fds[K_MAX_FDS];
+static uint32_t random_state;
+static int random_seeded;
+
+static uint32_t random_next(void)
+{
+    if (!random_seeded) {
+        uint32_t low, high;
+        __asm__ volatile ("rdtsc" : "=a"(low), "=d"(high));
+        random_state = low ^ (high << 7) ^ (high >> 25) ^
+                       (sched_ticks() * 0x9E3779B9u) ^
+                       (sched_current_pid() * 0x85EBCA6Bu) ^
+                       (uint32_t)(uintptr_t)&random_state;
+        if (random_state == 0) random_state = 0xA341316Cu;
+        random_seeded = 1;
+    }
+
+    /* Xorshift32: a small pseudorandom stream for this hobby OS, not a
+     * cryptographically secure source for keys or other secrets. */
+    random_state ^= random_state << 13;
+    random_state ^= random_state >> 17;
+    random_state ^= random_state << 5;
+    return random_state;
+}
 
 int kmount(void)
 {
@@ -70,6 +94,7 @@ static int device_kind(const char *path)
     if (path_equal_ci(path, "/dev/console") || path_equal_ci(path, "/dev/tty"))
         return K_FD_CONSOLE;
     if (path_equal_ci(path, "/dev/fb0")) return K_FD_FB;
+    if (path_equal_ci(path, "/dev/random")) return K_FD_RANDOM;
     return -1;
 }
 
@@ -185,6 +210,16 @@ int kread(int fd, void *buf, uint32_t count)
         f->position += count;
         return (int)count;
     }
+    if (f->kind == K_FD_RANDOM) {
+        uint8_t *out = buf;
+        uint32_t word = 0;
+        for (uint32_t i = 0; i < count; i++) {
+            if ((i & 3u) == 0) word = random_next();
+            out[i] = (uint8_t)(word >> ((i & 3u) * 8u));
+        }
+        f->position += count;
+        return (int)count;
+    }
     if (f->kind == K_FD_CONSOLE) {
         char *out = buf;
         uint32_t n = 0;
@@ -220,6 +255,7 @@ int kwrite(int fd, const void *buf, uint32_t count)
     if (!f || (!buf && count)) return FAT16_ERR_INVAL;
     if ((f->flags & 3) == FAT16_O_RDONLY) return -9;
     if (f->kind == K_FD_FILE) return fat16_write(&k_vol, &f->file, buf, count);
+    if (f->kind == K_FD_RANDOM) return -9; /* read-only entropy stream */
     if (f->kind == K_FD_NULL || f->kind == K_FD_ZERO) return (int)count;
     if (f->kind == K_FD_CONSOLE) {
         const uint8_t *in = buf;
