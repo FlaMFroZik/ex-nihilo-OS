@@ -114,6 +114,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                 raise AssertionError(f"CFS scheduler did not complete its boot demo: {marker!r}\n{boot_output[-3000:]!r}")
         command("whoami", "root\n")
         command("devices", "devices smoke test passed\n")
+        command("echo framebuffer-redirect > /dev/fb0", "",
+                "cannot open output file")
         command("cat /etc/PASSWD.TXT", "root:0:0:/ROOT:/SHELL.ELF")
         login_as("user", "user")
         command("whoami", "user\n")
