@@ -116,6 +116,11 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("devices", "devices smoke test passed\n")
         command("echo framebuffer-redirect > /dev/fb0", "",
                 "cannot open output file")
+        command("dd if=/HELLO.TXT of=/DDOUT.TXT bs=4 count=3",
+                "3 records in, 3 records out, 12 bytes copied")
+        command("cat /DDOUT.TXT", "hello fat16")
+        command("dd if=/dev/zero of=/dev/fb0 bs=4 count=1",
+                "1 records in, 1 records out, 4 bytes copied")
         command("cat /etc/PASSWD.TXT", "root:0:0:/ROOT:/SHELL.ELF")
         login_as("user", "user")
         command("whoami", "user\n")
