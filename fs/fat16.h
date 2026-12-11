@@ -26,7 +26,7 @@
  */
 
 #define FAT16_SECTOR_SIZE   512
-#define FAT16_MAX_NAME      12      /* "NAME.EXT" + '\0' */
+#define FAT16_MAX_NAME      13      /* 8.3 name (up to 12 chars) + '\0' */
 #define FAT16_MAX_FDS       16      /* одновременно открытых файлов */
 #define FAT16_EOC           0xFFFF  /* конец цепочки кластеров */
 #define FAT16_BAD           0xFFF7  /* помеченный сбойный кластер */

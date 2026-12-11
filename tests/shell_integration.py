@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
                      (pthread, "::PTHREAD.ELF"),
-                     (background, "::BACKGROUND.ELF"),
+                     (background, "::BACKGR.ELF"),
                      (devices, "::DEVICES.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
@@ -149,8 +149,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("echo $?", "\n240\n")
         command("pthread", "pthread create/join/yield and process API checks passed\n")
         command("echo $?", "\n0\n")
-        command("background 1 &", "[background pid ")
-        command("background 2 &", "[background pid ")
+        command("backgr 1 &", "[background pid ")
+        command("backgr 2 &", "[background pid ")
         command("echo foreground-continues", "foreground-continues\n")
         wait_output("isolated background process 1 completed\n")
         wait_output("isolated background process 2 completed\n")
