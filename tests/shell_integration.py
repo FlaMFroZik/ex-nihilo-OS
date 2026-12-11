@@ -168,9 +168,11 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("/hello.elf last", "child: last\n")
         command("echo $?", "\n42\n")
     except Exception as exc:
-        # Surface the first failing interaction as a GitHub check annotation;
-        # CI log download links may not be available in restricted runners.
-        message = str(exc).replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        # Surface the first failing interaction and recent shell transcript as
+        # a GitHub annotation; CI log downloads may be unavailable to runners.
+        context = transcript[-1200:].decode("ascii", errors="replace")
+        message = f"{exc}; recent output: {context}"
+        message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
         print(f"::error file=tests/shell_integration.py,line=1,title=Shell integration failed::{message}",
               flush=True)
         raise
