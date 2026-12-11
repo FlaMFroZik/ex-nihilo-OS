@@ -37,7 +37,7 @@ CFLAGS      := -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-b
 
 LDFLAGS     := -m elf_i386 -nostdlib -T linker.ld --build-id=none
 
-C_SRCS      := kernel.c kernel/kapi.c kernel/syscall.c kernel/user.c kernel/exec.c kernel/paging.c \
+C_SRCS      := kernel.c kernel/kapi.c kernel/syscall.c kernel/security.c kernel/user.c kernel/exec.c kernel/paging.c \
                kernel/scheduler.c fs/fat16.c hal/ata.c hal/video.c hal/serial.c hal/kbd.c hal/pit.c
 ASM_SRCS    := kernel.asm kernel/syscall.asm kernel/scheduler.asm hal/pmm.asm hal/spinlock.asm hal/ata.asm
 FS_C_SRCS   := fs/fat16.c
@@ -218,5 +218,5 @@ $(BUILD)/tests/spawn_%.o: tests/spawn_%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 .PHONY: shelltest
-shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf
-	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf
+shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf
+	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf

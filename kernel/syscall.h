@@ -51,7 +51,13 @@
 #define SYS_WAITPID        22  /* -ENOSYS: child status API is not implemented */
 #define SYS_GETPID         23
 #define SYS_KSPAWN_BG      24 /* isolated async ELF process; returns PID */
-#define SYS_MAX            25
+#define SYS_KLOGIN         25 /* authenticate current process */
+#define SYS_GETUID         26
+#define SYS_KCHMOD         27 /* mode stored in /etc/ACL.TXT */
+#define SYS_KPASSWD        28 /* change password for current uid */
+#define SYS_KCHOWN         29 /* root: change owner/group metadata */
+#define SYS_GETGID         30
+#define SYS_MAX            31
 
 /* --- Сторона Ring 0 (вызывает kmain) --- */
 
@@ -95,6 +101,9 @@ static inline int32_t sys_kread(int fd, void *buf, uint32_t count)
 static inline int32_t sys_kwrite(int fd, const void *buf, uint32_t count)
 { return syscall5(SYS_KWRITE, (uint32_t)fd, (uint32_t)buf, count, 0, 0); }
 
+static inline int32_t sys_kseek(int fd, uint32_t offset, int whence)
+{ return syscall5(SYS_KSEEK, (uint32_t)fd, offset, (uint32_t)whence, 0, 0); }
+
 static inline int32_t sys_kunlink(const char *path)
 { return syscall5(SYS_KUNLINK, (uint32_t)path, 0, 0, 0, 0); }
 
@@ -133,6 +142,20 @@ static inline int32_t sys_waitpid(int32_t pid, int *status, int options)
                   (uint32_t)options, 0, 0); }
 static inline int32_t sys_getpid(void)
 { return syscall5(SYS_GETPID, 0, 0, 0, 0, 0); }
+static inline int32_t sys_getuid(void)
+{ return syscall5(SYS_GETUID, 0, 0, 0, 0, 0); }
+static inline int32_t sys_getgid(void)
+{ return syscall5(SYS_GETGID, 0, 0, 0, 0, 0); }
+static inline int32_t sys_klogin(const char *name, const char *password)
+{ return syscall5(SYS_KLOGIN, (uint32_t)name, (uint32_t)password, 0, 0, 0); }
+static inline int32_t sys_kchmod(const char *path, uint32_t mode)
+{ return syscall5(SYS_KCHMOD, (uint32_t)path, mode, 0, 0, 0); }
+static inline int32_t sys_kpasswd(const char *old_password,
+                                  const char *new_password)
+{ return syscall5(SYS_KPASSWD, (uint32_t)old_password,
+                  (uint32_t)new_password, 0, 0, 0); }
+static inline int32_t sys_kchown(const char *path, uint32_t uid, uint32_t gid)
+{ return syscall5(SYS_KCHOWN, (uint32_t)path, uid, gid, 0, 0); }
 
 static inline void *sys_kalloc(void)
 {

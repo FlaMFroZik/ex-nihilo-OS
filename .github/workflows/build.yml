@@ -14,7 +14,7 @@ jobs:
       - name: Install toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y nasm gcc-multilib python3-pip mtools
+          sudo apt-get install -y nasm gcc-multilib python3-pip mtools qemu-system-x86
           # unicorn — эмуляция загрузчика и ядра,
           # mtools — независимая реализация FAT16 для сборки образа
           pip install --break-system-packages unicorn
@@ -31,10 +31,13 @@ jobs:
       - name: Emulate bootloader and kernel end to end
         run: make boottest
 
+      - name: Run shell, devices, login and permission integration tests
+        run: make shelltest
+
       - name: Show image layout
         run: |
           ls -l build/os.img build/boot.bin build/boot2.bin build/kernel.bin
-          # загрузчик читает 64 сектора = 32 КиБ ядра
-          test "$(stat -c%s build/kernel.bin)" -le 32768
-          # FAT16 обязана начинаться не раньше сектора 64
-          test "$(stat -c%s build/kernel.bin)" -le $((61 * 512))
+          # загрузчик читает 120 секторов = 60 КиБ ядра
+          test "$(stat -c%s build/kernel.bin)" -le $((120 * 512))
+          # FAT16 начинается с LBA 128; ядро начинается с LBA 5
+          test "$(stat -c%s build/kernel.bin)" -le $((123 * 512))

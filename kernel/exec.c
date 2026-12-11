@@ -4,6 +4,7 @@
 #include "kernel/kapi.h"
 #include "kernel/paging.h"
 #include "kernel/scheduler.h"
+#include "kernel/security.h"
 #include "hal/pmm.h"
 
 /* --- ELF32 (только то, что нужно загрузчику) --- */
@@ -119,6 +120,8 @@ int kexecve(const char *path, char *const argv[], char *const envp[])
 {
     if (path == NULL)
         return FAT16_ERR_INVAL;
+    if (!ksecurity_check(path, KSEC_EXEC))
+        return -13;
 
     int fd = kopen(path, FAT16_O_RDONLY);
     if (fd < 0)
@@ -313,6 +316,7 @@ int kexecve(const char *path, char *const argv[], char *const envp[])
 int kspawn(const char *path, char *const argv[])
 {
     if (spawn_busy || !path || !argv) return FAT16_ERR_INVAL;
+    if (!ksecurity_check(path, KSEC_EXEC)) return -13;
     unsigned n = 0;
     while (n < sizeof(spawn_path) - 1 && path[n]) {
         spawn_path[n] = path[n]; n++;
@@ -379,6 +383,8 @@ static void bg_process_release(void *opaque)
     bg_process_t *process = (bg_process_t *)opaque;
     if (process == NULL || !process->used)
         return;
+    kapi_close_process_fds(process->pid);
+    ksecurity_drop_process(process->pid);
     for (uint32_t i = 0; i < EXEC_ARENA_PAGES; i++) {
         if (process->image_frames[i] != NULL)
             kpmm_free(process->image_frames[i]);
@@ -599,6 +605,7 @@ int kspawn_background(const char *path, char *const argv[])
 {
     if (path == NULL || argv == NULL)
         return FAT16_ERR_INVAL;
+    if (!ksecurity_check(path, KSEC_EXEC)) return -13;
     bg_process_t *process = NULL;
     for (uint32_t i = 0; i < BG_PROCESS_MAX; i++) {
         if (!bg_processes[i].used) {
@@ -635,5 +642,6 @@ int kspawn_background(const char *path, char *const argv[])
         bg_process_release(process);
         return tid;
     }
+    ksecurity_clone_process(sched_current_pid(), process->pid);
     return (int)process->pid;
 }

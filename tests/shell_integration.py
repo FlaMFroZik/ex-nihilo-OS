@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-qemu, image, hello, fault, chain, memory, readonly, pthread, background = sys.argv[1:]
+qemu, image, hello, fault, chain, memory, readonly, pthread, background, devices = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     disk = os.path.join(temp, "disk.img")
     shutil.copyfile(image, disk)
@@ -17,7 +17,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
                      (pthread, "::PTHREAD.ELF"),
-                     (background, "::BACKGROUND.ELF")):
+                     (background, "::BACKGROUND.ELF"),
+                     (devices, "::DEVICES.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
     with open(oversized, "wb") as out:
@@ -30,21 +31,25 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     pending = b""
     transcript = b""
 
-    def until_prompt():
+    def until_marker(marker):
         global pending, transcript
         deadline = time.monotonic() + 30
-        while b"$ " not in pending:
+        while marker not in pending:
             if time.monotonic() > deadline:
-                raise AssertionError(f"timed out waiting for prompt: {pending[-2000:]!r}")
+                raise AssertionError(f"timed out waiting for {marker!r}: {pending[-2000:]!r}")
             ready, _, _ = select.select([proc.stdout], [], [], 0.2)
             if ready:
                 part = os.read(proc.stdout.fileno(), 65536)
                 if not part:
                     raise AssertionError(f"QEMU exited: {pending[-2000:]!r}")
                 pending += part
-        result, pending = pending.split(b"$ ", 1)
+        result, pending = pending.split(marker, 1)
+        result += marker
         transcript += result
         return result.decode("ascii", errors="replace").replace("\r", "")
+
+    def until_prompt():
+        return until_marker(b"$ ")
 
     def command(line, expected, forbidden=None):
         proc.stdin.write(line.encode() + b"\n")
@@ -55,6 +60,30 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         if forbidden and forbidden in result:
             raise AssertionError(f"{line!r}: unexpected {forbidden!r} in {result!r}")
         print(f"  [ok] {line}")
+
+    def login_as(username, password):
+        proc.stdin.write(b"login\n")
+        proc.stdin.flush()
+        until_marker(b"login: ")
+        proc.stdin.write(username.encode() + b"\n")
+        proc.stdin.flush()
+        until_marker(b"Password: ")
+        proc.stdin.write(password.encode() + b"\n")
+        proc.stdin.flush()
+        return until_prompt()
+
+    def change_password(old_password, new_password):
+        proc.stdin.write(b"passwd\n")
+        proc.stdin.flush()
+        until_marker(b"Current password: ")
+        proc.stdin.write(old_password.encode() + b"\n")
+        proc.stdin.flush()
+        until_marker(b"New password: ")
+        proc.stdin.write(new_password.encode() + b"\n")
+        proc.stdin.flush()
+        result = until_prompt()
+        if "Password changed." not in result:
+            raise AssertionError(f"password update failed: {result!r}")
 
     def wait_output(marker, timeout=20):
         global pending
@@ -72,11 +101,35 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         print(f"  [ok] background output: {marker.strip()}")
 
     try:
-        boot_output = until_prompt()
+        until_marker(b"login: ")
+        proc.stdin.write(b"root\n")
+        proc.stdin.flush()
+        until_marker(b"Password: ")
+        proc.stdin.write(b"root\n")
+        proc.stdin.flush()
+        boot_output = transcript.decode("ascii", errors="replace") + until_prompt()
         for marker in ("[CFS] two equal-weight workers run on one CPU.",
                        "CFS workers were timer-preempted and reaped. [ok]"):
             if marker not in boot_output:
                 raise AssertionError(f"CFS scheduler did not complete its boot demo: {marker!r}\n{boot_output[-3000:]!r}")
+        command("whoami", "root\n")
+        command("devices", "devices smoke test passed\n")
+        command("cat /etc/PASSWD.TXT", "root:0:0:/ROOT:/SHELL.ELF")
+        login_as("user", "user")
+        command("whoami", "user\n")
+        command("hello user", "child: user\n")
+        command("cat /etc/SHADOW.TXT", "No such file")
+        command("echo private > /HELLO.TXT", "cannot open output file")
+        command("echo home-file > /home/user/test.txt", "test.txt")
+        command("cat /home/user/test.txt", "home-file")
+        command("chmod 600 /home/user/test.txt", "chmod 600")
+        command("chmod 777 /HELLO.TXT", "permission denied")
+        change_password("user", "user2")
+        login_as("root", "root")
+        login_as("user", "user2")
+        command("whoami", "user\n")
+        login_as("root", "root")
+        command("whoami", "root\n")
         command("hello first second", "child: first second\n")
         command("echo $?", "\n42\n")
         command("hello && echo not-run", "child:\n", "\nnot-run\n")
