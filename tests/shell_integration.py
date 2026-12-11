@@ -144,6 +144,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("memory", "memory syscall checks passed\n")
         command("echo $?", "\n0\n")
         command("ls /", "READONLY.ELF")
+        command("/READONLY.ELF", "readonly\n")
         command("readonly", "readonly\n")
         command("echo $?", "\n240\n")
         command("pthread", "pthread create/join/yield and process API checks passed\n")
