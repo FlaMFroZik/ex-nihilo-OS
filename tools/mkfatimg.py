@@ -79,9 +79,11 @@ def seeded_files():
             b"/dev/null  character  read-write\n"
             b"/dev/zero  character  read-write\n"
             b"/dev/console character read-write\n"
-            b"/dev/fb0  framebuffer read-write\n"),
+            b"/dev/fb0  framebuffer read-write\n"
+            b"/dev/random character read-only\n"),
         "DEV/NULL": b"",
         "DEV/ZERO": b"",
+        "DEV/RANDOM": b"",
         "DEV/CONSOLE": b"",
         "DEV/TTY": b"",
         "DEV/FB0": b"",

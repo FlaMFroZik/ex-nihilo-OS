@@ -26,6 +26,22 @@ int prog_main(int argc, char **argv)
     for (unsigned int i = 0; i < sizeof(zeros); i++)
         if (zeros[i] != 0) return 5;
 
+    int random_fd = sys_kopen("/dev/random", FAT16_O_RDONLY);
+    if (random_fd < 0) return 6;
+    uint8_t random_a[16], random_b[16];
+    int random_n = sys_kread(random_fd, random_a, sizeof(random_a));
+    if (random_n != (int)sizeof(random_a) ||
+        sys_kwrite(random_fd, random_a, 1) != -9 ||
+        sys_kread(random_fd, random_b, sizeof(random_b)) != (int)sizeof(random_b)) {
+        sys_kclose(random_fd);
+        return 7;
+    }
+    sys_kclose(random_fd);
+    int changed = 0;
+    for (unsigned int i = 0; i < sizeof(random_a); i++)
+        if (random_a[i] != random_b[i]) changed = 1;
+    if (!changed) return 8;
+
     int fb_fd = sys_kopen("/dev/fb0", FAT16_O_RDWR);
     if (fb_fd >= 0) {
         const uint8_t sample[4] = {0x12, 0x34, 0x56, 0x78};
@@ -34,12 +50,12 @@ int prog_main(int argc, char **argv)
             sys_kseek(fb_fd, 0, 0) != 0 ||
             sys_kread(fb_fd, readback, sizeof(readback)) != (int)sizeof(readback)) {
             sys_kclose(fb_fd);
-            return 6;
+            return 9;
         }
         for (unsigned int i = 0; i < sizeof(sample); i++)
             if (sample[i] != readback[i]) {
                 sys_kclose(fb_fd);
-                return 7;
+                return 10;
             }
         sys_kclose(fb_fd);
     }
