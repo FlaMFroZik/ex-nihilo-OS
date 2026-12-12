@@ -23,10 +23,10 @@
 #define ATA_PRIMARY_CTRL 0x3F6
 #define ATA_SECTOR_SIZE  512
 
-/* С какого сектора образа начинается FAT16. Секторы 0..127 отведены
- * загрузчику и ядру; 128 — начало раздела с файловой системой.
- * Должно совпадать с FAT_BASE_LBA в Makefile и с tools/mkfatimg.py. */
-#define EXNIHILO_FAT_LBA 128
+/* С какого сектора образа начинается FAT16. Секторы 0..263 отведены
+ * загрузчику, ядру (до 128 КиБ) и защитному зазору.
+ * Должно совпадать с FAT_BASE_LBA в Makefile и tools/mkfatimg.py. */
+#define EXNIHILO_FAT_LBA 264
 
 /* Инициализация: определить наличие диска. 1 — диск есть, 0 — нет. */
 int ata_init(void);

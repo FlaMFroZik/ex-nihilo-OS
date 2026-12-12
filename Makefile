@@ -26,10 +26,11 @@ KERNEL_BIN  := $(BUILD)/kernel.bin
 STAGE2_SECTORS := 4
 KERNEL_LBA     := $(shell expr 1 + $(STAGE2_SECTORS))
 IMAGE       := $(BUILD)/os.img
-# FAT16 занимает весь образ после этого сектора. 128 = 1 (boot)
-# + 4 (boot2) + 123 сектора до FAT16; загрузчик выделяет ядру 120 секторов = 60 КиБ.
-# Должно совпадать с EXNIHILO_FAT_LBA в hal/ata.h и FAT_BASE_LBA в tools/mkfatimg.py.
-FAT_BASE_LBA := 128
+# FAT16 начинается после 256 секторов ядра (128 КиБ) и трёх резервных.
+# LBA 264 должен совпадать с EXNIHILO_FAT_LBA в hal/ata.h,
+# FAT_BASE_LBA в tools/mkfatimg.py и FAT_LBA в tools/bootemu.py.
+FAT_BASE_LBA := 264
+KERNEL_MAX_BYTES := 131072
 
 CFLAGS      := -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
                -fno-asynchronous-unwind-tables -nostdlib -std=gnu11 -O2 \
@@ -102,8 +103,8 @@ $(BUILD)/%.elf: $(BUILD)/asm/programs/start.o $(BUILD)/c/programs/%.o programs/u
 # --- плоский образ ядра (linker.ld: OUTPUT_FORMAT("binary"), точка входа 0x10000) ---
 $(KERNEL_BIN): $(ASM_OBJS) $(C_OBJS) linker.ld
 	$(LD) $(LDFLAGS) -o $@ $(ASM_OBJS) $(C_OBJS)
-	@test `stat -c%s $@` -le 61440 || \
-	  (echo "error: kernel.bin exceeds the 60 KiB the bootloader loads" && rm -f $@ && exit 1)
+	@test `stat -c%s $@` -le $(KERNEL_MAX_BYTES) || \
+	  (echo "error: kernel.bin exceeds the 128 KiB the bootloader loads" && rm -f $@ && exit 1)
 	@echo "built $@ (`stat -c%s $@` bytes)"
 
 # --- образ HDD 16 МиБ: boot + boot2 + kernel + FAT16 ---

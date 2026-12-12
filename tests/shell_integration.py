@@ -12,7 +12,7 @@ qemu, image, hello, fault, chain, memory, readonly, pthread, background, devices
 with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     disk = os.path.join(temp, "disk.img")
     shutil.copyfile(image, disk)
-    fat = disk + "@@65536"  # FAT_BASE_LBA=128
+    fat = disk + "@@135168"  # FAT_BASE_LBA=264
     for src, dst in ((hello, "::HELLO.ELF"), (hello, "::DIR1/HELLO.ELF"),
                      (fault, "::FAULT.ELF"), (chain, "::CHAIN.ELF"),
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
