@@ -37,7 +37,7 @@ jobs:
       - name: Show image layout
         run: |
           ls -l build/os.img build/boot.bin build/boot2.bin build/kernel.bin
-          # загрузчик читает 120 секторов = 60 КиБ ядра
-          test "$(stat -c%s build/kernel.bin)" -le $((120 * 512))
-          # FAT16 начинается с LBA 128; ядро начинается с LBA 5
-          test "$(stat -c%s build/kernel.bin)" -le $((123 * 512))
+          # загрузчик читает 256 секторов = 128 КиБ ядра
+          test "$(stat -c%s build/kernel.bin)" -le $((256 * 512))
+          # FAT16 начинается с LBA 264; ядро начинается с LBA 5
+          test "$(stat -c%s build/kernel.bin)" -le $((259 * 512))
