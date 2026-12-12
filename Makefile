@@ -33,12 +33,12 @@ FAT_BASE_LBA := 128
 
 CFLAGS      := -m32 -ffreestanding -fno-pic -fno-pie -fno-stack-protector -fno-builtin \
                -fno-asynchronous-unwind-tables -nostdlib -std=gnu11 -O2 \
-               -Wall -Wextra -Werror -I. -Ilibc
+               -Wall -Wextra -Werror -MMD -MP -I. -Ilibc
 
 LDFLAGS     := -m elf_i386 -nostdlib -T linker.ld --build-id=none
 
 C_SRCS      := kernel.c kernel/kapi.c kernel/syscall.c kernel/security.c kernel/user.c kernel/exec.c kernel/paging.c \
-               kernel/scheduler.c fs/fat16.c hal/ata.c hal/video.c hal/serial.c hal/kbd.c hal/pit.c
+               kernel/scheduler.c fs/fat16.c hal/ata.c hal/video.c hal/serial.c hal/kbd.c hal/mouse.c hal/pit.c
 ASM_SRCS    := kernel.asm kernel/syscall.asm kernel/scheduler.asm hal/pmm.asm hal/spinlock.asm hal/ata.asm
 FS_C_SRCS   := fs/fat16.c
 
@@ -46,6 +46,10 @@ FS_C_SRCS   := fs/fat16.c
 # поэтому объектники раскладываем по разным каталогам.
 C_OBJS      := $(patsubst %.c,$(BUILD)/c/%.o,$(C_SRCS))
 ASM_OBJS    := $(patsubst %.asm,$(BUILD)/asm/%.o,$(ASM_SRCS))
+
+# Track transitive C header dependencies so syscall/API changes rebuild users.
+C_DEPS      := $(shell find $(BUILD)/c $(BUILD)/tests -type f -name '*.d' 2>/dev/null)
+-include $(C_DEPS)
 
 TEST_DIR    := tests
 TEST_BIN    := $(BUILD)/pmm_test
@@ -87,7 +91,8 @@ $(BUILD)/c/%.o: %.c
 # как SHELL.ELF, а загрузит его уже kexecve() в ядре.
 USER_ELFS   := $(BUILD)/shell.elf $(BUILD)/ls.elf $(BUILD)/cat.elf \
                $(BUILD)/rm.elf $(BUILD)/clear.elf $(BUILD)/uname.elf \
-               $(BUILD)/whoami.elf $(BUILD)/echo.elf $(BUILD)/dd.elf
+               $(BUILD)/whoami.elf $(BUILD)/echo.elf $(BUILD)/dd.elf \
+               $(BUILD)/gui.elf
 
 $(BUILD)/%.elf: $(BUILD)/asm/programs/start.o $(BUILD)/c/programs/%.o programs/user.ld
 	$(LD) -m elf_i386 -nostdlib -T programs/user.ld -o $@ \
@@ -218,5 +223,5 @@ $(BUILD)/tests/spawn_%.o: tests/spawn_%.c
 	$(CC) $(CFLAGS) -c $< -o $@
 
 .PHONY: shelltest
-shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf
-	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf
+shelltest: $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf $(BUILD)/tests/spawn_gui_client.elf
+	$(PYTHON) tests/shell_integration.py $(QEMU) $(IMAGE) $(BUILD)/tests/spawn_hello.elf $(BUILD)/tests/spawn_fault.elf $(BUILD)/tests/spawn_chain.elf $(BUILD)/tests/spawn_memory.elf $(BUILD)/tests/spawn_readonly.elf $(BUILD)/tests/spawn_pthread.elf $(BUILD)/tests/spawn_background.elf $(BUILD)/tests/spawn_devices.elf $(BUILD)/tests/spawn_gui_client.elf

@@ -57,7 +57,18 @@
 #define SYS_KPASSWD        28 /* change password for current uid */
 #define SYS_KCHOWN         29 /* root: change owner/group metadata */
 #define SYS_GETGID         30
-#define SYS_MAX            31
+#define SYS_GUI_REGISTER   31
+#define SYS_GUI_UNREGISTER 32
+#define SYS_KMMAP          33
+#define SYS_KMUNMAP        34
+#define SYS_KMOUSE_POLL    35
+#define SYS_KPOLLKEY       36
+#define SYS_KFBINFO        37
+#define SYS_GUI_POST       38
+#define SYS_GUI_RECEIVE    39
+#define SYS_GUI_POST_EVENT 40
+#define SYS_GUI_POLL_EVENT 41
+#define SYS_MAX            42
 
 /* --- Сторона Ring 0 (вызывает kmain) --- */
 
@@ -156,6 +167,33 @@ static inline int32_t sys_kpasswd(const char *old_password,
                   (uint32_t)new_password, 0, 0, 0); }
 static inline int32_t sys_kchown(const char *path, uint32_t uid, uint32_t gid)
 { return syscall5(SYS_KCHOWN, (uint32_t)path, uid, gid, 0, 0); }
+
+static inline int32_t sys_gui_server_register(void)
+{ return syscall5(SYS_GUI_REGISTER, 0, 0, 0, 0, 0); }
+static inline int32_t sys_gui_server_unregister(void)
+{ return syscall5(SYS_GUI_UNREGISTER, 0, 0, 0, 0, 0); }
+static inline void *sys_kmmap_fb(int fd, uint32_t length, uint32_t prot)
+{
+    uint32_t addr = (uint32_t)syscall5(SYS_KMMAP, (uint32_t)fd, length,
+                                       prot, 1, 0);
+    return addr == 0xFFFFFFFFu ? (void *)-1 : (void *)(uintptr_t)addr;
+}
+static inline int32_t sys_kmunmap_fb(int fd)
+{ return syscall5(SYS_KMUNMAP, (uint32_t)fd, 0, 0, 0, 0); }
+static inline int32_t sys_kmouse_poll(void *event)
+{ return syscall5(SYS_KMOUSE_POLL, (uint32_t)event, 0, 0, 0, 0); }
+static inline int32_t sys_kpollkey(void)
+{ return syscall5(SYS_KPOLLKEY, 0, 0, 0, 0, 0); }
+static inline int32_t sys_kfbinfo(int fd, void *info)
+{ return syscall5(SYS_KFBINFO, (uint32_t)fd, (uint32_t)info, 0, 0, 0); }
+static inline int32_t sys_gui_post(const void *request)
+{ return syscall5(SYS_GUI_POST, (uint32_t)request, 0, 0, 0, 0); }
+static inline int32_t sys_gui_receive(void *request)
+{ return syscall5(SYS_GUI_RECEIVE, (uint32_t)request, 0, 0, 0, 0); }
+static inline int32_t sys_gui_post_event(uint32_t pid, const void *event)
+{ return syscall5(SYS_GUI_POST_EVENT, pid, (uint32_t)event, 0, 0, 0); }
+static inline int32_t sys_gui_poll_event(void *event)
+{ return syscall5(SYS_GUI_POLL_EVENT, (uint32_t)event, 0, 0, 0, 0); }
 
 static inline void *sys_kalloc(void)
 {

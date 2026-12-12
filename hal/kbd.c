@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include "hal/kbd.h"
+#include "hal/mouse.h"
 
 #define PS2_DATA    0x60
 #define PS2_STATUS  0x64
@@ -29,46 +30,44 @@ static const char sc_shift[128] = {
     '*', 0, ' '
 };
 
-int kbd_getc(void)
+static int shift, caps;
+
+int kbd_poll(void)
 {
-    static int shift = 0;
-    static int caps = 0;
+    if (inb(COM1_LSR) & 0x01) {
+        uint8_t c = inb(COM1_DATA);
+        if (c == '\r') return '\n';
+        if (c == 0x7F) return '\b';
+        return (int)c;
+    }
 
-    for (;;) {
-        if (inb(COM1_LSR) & 0x01) {
-            uint8_t c = inb(COM1_DATA);
-            if (c == '\r')
-                return '\n';
-            if (c == 0x7F)
-                return '\b';
-            return (int)c;
+    for (unsigned int drained = 0; drained < 64; drained++) {
+        uint8_t status = inb(PS2_STATUS);
+        if ((status & 0x01) == 0) break;
+        uint8_t sc = inb(PS2_DATA);
+        if (status & 0x20) {
+            mouse_feed_byte(sc);
+            continue;
         }
-
-        if (inb(PS2_STATUS) & 0x01) {
-            uint8_t sc = inb(PS2_DATA);
-            if (sc == 0x2A || sc == 0x36) {
-                shift = 1;
-                continue;
-            }
-            if (sc == 0xAA || sc == 0xB6) {
-                shift = 0;
-                continue;
-            }
-            if (sc == 0x3A) {
-                caps = !caps;
-                continue;
-            }
-            if (sc & 0x80)
-                continue;
-            if (sc < 128) {
-                char c = shift ? sc_shift[sc] : sc_normal[sc];
-                if (caps && c >= 'a' && c <= 'z')
-                    c = (char)(c - 'a' + 'A');
-                else if (caps && c >= 'A' && c <= 'Z')
-                    c = (char)(c - 'A' + 'a');
-                if (c != 0)
-                    return (int)(uint8_t)c;
-            }
+        if (sc == 0x2A || sc == 0x36) { shift = 1; continue; }
+        if (sc == 0xAA || sc == 0xB6) { shift = 0; continue; }
+        if (sc == 0x3A) { caps = !caps; continue; }
+        if (sc & 0x80) continue;
+        if (sc < 128) {
+            char c = shift ? sc_shift[sc] : sc_normal[sc];
+            if (caps && c >= 'a' && c <= 'z')
+                c = (char)(c - 'a' + 'A');
+            else if (caps && c >= 'A' && c <= 'Z')
+                c = (char)(c - 'A' + 'a');
+            if (c != 0) return (int)(uint8_t)c;
         }
     }
+    return -1;
+}
+
+int kbd_getc(void)
+{
+    int c;
+    while ((c = kbd_poll()) < 0) { }
+    return c;
 }

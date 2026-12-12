@@ -54,6 +54,7 @@ int video_is_graphics(void);
 unsigned int video_width(void);
 unsigned int video_height(void);
 unsigned int video_bpp(void);
+unsigned int video_pitch(void);
 
 /* Физический адрес LFB и размер кадра в байтах (pitch*height).
  * Нужны paging_init(), чтобы отобразить видеобуфер после включения
