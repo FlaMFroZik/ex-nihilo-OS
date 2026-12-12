@@ -1,6 +1,7 @@
 #include "kernel/kapi.h"
 #include "kernel/security.h"
 #include "kernel/scheduler.h"
+#include "kernel/paging.h"
 #include "hal/ata.h"
 #include "hal/kbd.h"
 #include "hal/pmm.h"
@@ -26,9 +27,26 @@ typedef struct {
     int flags;
     uint32_t owner_pid;
     uint32_t position;
+    int mapped;
     fat16_file_t file;
 } kfd_t;
 static kfd_t k_fds[K_MAX_FDS];
+static uint32_t gui_server_pid;
+#define GUI_REQUEST_CAPACITY 32u
+typedef struct {
+    uint32_t sender_pid;
+    gui_request_t request;
+} gui_queue_entry_t;
+static gui_queue_entry_t gui_queue[GUI_REQUEST_CAPACITY];
+static uint32_t gui_queue_read, gui_queue_write, gui_queue_count;
+#define GUI_EVENT_CLIENTS 8u
+#define GUI_EVENT_CAPACITY 16u
+typedef struct {
+    int used;
+    uint32_t pid, read, write, count;
+    gui_event_t events[GUI_EVENT_CAPACITY];
+} gui_event_queue_t;
+static gui_event_queue_t gui_events[GUI_EVENT_CLIENTS];
 static uint32_t random_state;
 static int random_seeded;
 
@@ -107,9 +125,163 @@ static int allocate_fd(int kind, int flags)
         k_fds[fd].flags = flags;
         k_fds[fd].owner_pid = sched_current_pid();
         k_fds[fd].position = 0;
+        k_fds[fd].mapped = 0;
         return fd;
     }
     return FAT16_ERR_NOMEM;
+}
+
+static int framebuffer_unmap(kfd_t *f)
+{
+    if (!f || !f->mapped) return 0;
+    uint32_t address = video_framebuffer();
+    uint32_t size = video_framebuffer_size();
+    if (address && size)
+        paging_map_in(paging_current_directory(), address, address, size, 0, 1);
+    f->mapped = 0;
+    return 0;
+}
+
+int kgui_server_register(void)
+{
+    uint32_t pid = sched_current_pid();
+    if (pid == 0 || ksecurity_uid() != 0) return -13;
+    if (gui_server_pid != 0 && gui_server_pid != pid) return -16;
+    if (gui_server_pid == 0) {
+        gui_queue_read = gui_queue_write = gui_queue_count = 0;
+        for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++)
+            gui_events[i].used = 0;
+    }
+    gui_server_pid = pid;
+    return 0;
+}
+
+int kgui_server_unregister(void)
+{
+    uint32_t pid = sched_current_pid();
+    if (gui_server_pid != pid) return -13;
+    for (int fd = 0; fd < K_MAX_FDS; fd++)
+        if (k_fds[fd].used && k_fds[fd].owner_pid == pid &&
+            k_fds[fd].kind == K_FD_FB)
+            framebuffer_unmap(&k_fds[fd]);
+    gui_server_pid = 0;
+    gui_queue_read = gui_queue_write = gui_queue_count = 0;
+    for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++)
+        gui_events[i].used = 0;
+    return 0;
+}
+
+int32_t kfb_mmap(int fd, uint32_t length, uint32_t prot)
+{
+    kfd_t *f = kfd(fd);
+    uint32_t address = video_framebuffer();
+    uint32_t size = video_framebuffer_size();
+    if (!f || f->kind != K_FD_FB || gui_server_pid != sched_current_pid() ||
+        (f->flags & 3) != FAT16_O_RDWR || address == 0 || size == 0 ||
+        length == 0 || length > size || prot != 3u)
+        return -1;
+    paging_map_in(paging_current_directory(), address, address, length, 1, 1);
+    f->mapped = 1;
+    return (int32_t)address;
+}
+
+int kfb_munmap(int fd)
+{
+    kfd_t *f = kfd(fd);
+    if (!f || f->kind != K_FD_FB || gui_server_pid != sched_current_pid() ||
+        !f->mapped)
+        return -1;
+    return framebuffer_unmap(f);
+}
+
+int kfb_info(int fd, uint32_t *info)
+{
+    kfd_t *f = kfd(fd);
+    if (!f || f->kind != K_FD_FB || !info ||
+        gui_server_pid != sched_current_pid() || video_framebuffer() == 0)
+        return -1;
+    info[0] = video_width();
+    info[1] = video_height();
+    info[2] = video_pitch();
+    info[3] = video_bpp();
+    info[4] = video_framebuffer_size();
+    return 0;
+}
+
+int kgui_post(const gui_request_t *request)
+{
+    if (!request || gui_server_pid == 0 ||
+        sched_current_pid() == gui_server_pid || request->type < GUI_REQUEST_WINDOW ||
+        request->type > GUI_REQUEST_SHUTDOWN)
+        return -22;
+    if (request->type == GUI_REQUEST_WINDOW || request->type == GUI_REQUEST_TEXT) {
+        int terminated = 0;
+        for (unsigned int i = 0; i < GUI_TEXT_MAX; i++)
+            if (request->text[i] == '\0') { terminated = 1; break; }
+        if (!terminated) return -22;
+    }
+    if (gui_queue_count >= GUI_REQUEST_CAPACITY) return -11;
+    gui_queue_entry_t *entry = &gui_queue[gui_queue_write];
+    entry->sender_pid = sched_current_pid();
+    entry->request = *request;
+    entry->request.owner_pid = entry->sender_pid;
+    gui_queue_write = (gui_queue_write + 1u) % GUI_REQUEST_CAPACITY;
+    gui_queue_count++;
+    return 0;
+}
+
+int kgui_receive(gui_request_t *request)
+{
+    if (!request || gui_server_pid != sched_current_pid()) return -13;
+    if (gui_queue_count == 0) return -11;
+    gui_queue_entry_t *entry = &gui_queue[gui_queue_read];
+    *request = entry->request;
+    gui_queue_read = (gui_queue_read + 1u) % GUI_REQUEST_CAPACITY;
+    gui_queue_count--;
+    return 1;
+}
+
+int kgui_post_event(uint32_t target_pid, const gui_event_t *event)
+{
+    if (gui_server_pid != sched_current_pid() || target_pid == 0 || !event ||
+        (event->type != GUI_EVENT_MOUSE && event->type != GUI_EVENT_KEY))
+        return -13;
+    gui_event_queue_t *q = 0, *free_q = 0;
+    for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++) {
+        if (gui_events[i].used && gui_events[i].pid == target_pid) {
+            q = &gui_events[i]; break;
+        }
+        if (!gui_events[i].used && !free_q) free_q = &gui_events[i];
+    }
+    if (!q) {
+        if (!free_q) return -11;
+        q = free_q; q->used = 1; q->pid = target_pid;
+        q->read = q->write = q->count = 0;
+    }
+    if (q->count == GUI_EVENT_CAPACITY) {
+        q->read = (q->read + 1u) % GUI_EVENT_CAPACITY;
+        q->count--;
+    }
+    q->events[q->write] = *event;
+    q->write = (q->write + 1u) % GUI_EVENT_CAPACITY;
+    q->count++;
+    return 0;
+}
+
+int kgui_poll_event(gui_event_t *event)
+{
+    if (!event) return -22;
+    uint32_t pid = sched_current_pid();
+    for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++) {
+        gui_event_queue_t *q = &gui_events[i];
+        if (!q->used || q->pid != pid) continue;
+        if (q->count == 0) return 0;
+        *event = q->events[q->read];
+        q->read = (q->read + 1u) % GUI_EVENT_CAPACITY;
+        q->count--;
+        return 1;
+    }
+    return 0;
 }
 
 static int parent_path(const char *path, char *out)
@@ -171,6 +343,7 @@ int kopen(const char *path, int flags)
         k_fds[fd].flags = flags;
         k_fds[fd].owner_pid = sched_current_pid();
         k_fds[fd].position = 0;
+        k_fds[fd].mapped = 0;
         if (!exists && (flags & FAT16_O_CREAT))
             ksecurity_register_file(path);
         return fd;
@@ -182,6 +355,7 @@ int kclose(int fd)
 {
     kfd_t *f = kfd(fd);
     if (!f) return FAT16_ERR_INVAL;
+    framebuffer_unmap(f);
     int rc = f->kind == K_FD_FILE ? fat16_close(&k_vol, &f->file) : FAT16_OK;
     f->used = 0;
     return rc;
@@ -189,6 +363,19 @@ int kclose(int fd)
 
 void kapi_close_process_fds(uint32_t pid)
 {
+    if (gui_server_pid == pid) {
+        if (sched_current_pid() == pid)
+            for (int fd = 0; fd < K_MAX_FDS; fd++)
+                if (k_fds[fd].used && k_fds[fd].owner_pid == pid &&
+                    k_fds[fd].kind == K_FD_FB)
+                    framebuffer_unmap(&k_fds[fd]);
+        gui_server_pid = 0;
+        gui_queue_read = gui_queue_write = gui_queue_count = 0;
+        for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++)
+            gui_events[i].used = 0;
+    }
+    for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++)
+        if (gui_events[i].pid == pid) gui_events[i].used = 0;
     for (int fd = 0; fd < K_MAX_FDS; fd++) {
         kfd_t *f = &k_fds[fd];
         if (!f->used || f->owner_pid != pid) continue;

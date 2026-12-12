@@ -99,6 +99,7 @@ unsigned int video_rows(void) { return rows; }
 unsigned int video_width(void) { return width; }
 unsigned int video_height(void) { return height; }
 unsigned int video_bpp(void) { return bpp; }
+unsigned int video_pitch(void) { return pitch; }
 
 /* ------------------------------------------------------------------
  * Пиксели

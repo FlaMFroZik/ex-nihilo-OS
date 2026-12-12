@@ -7,6 +7,7 @@
 #include "kernel/security.h"
 #include "hal/video.h"
 #include "hal/kbd.h"
+#include "hal/mouse.h"
 
 #define USER_PATH_MAX 256u
 #define USER_ARG_MAX  256u
@@ -181,6 +182,42 @@ int32_t syscall_dispatch(uint32_t nr, uint32_t a1, uint32_t a2,
         if (!user_string_valid(a1, USER_PATH_MAX))
             return FAT16_ERR_INVAL;
         return ksecurity_chown((const char *)a1, a2, a3);
+    case SYS_GUI_REGISTER:
+        return kgui_server_register();
+    case SYS_GUI_UNREGISTER:
+        return kgui_server_unregister();
+    case SYS_KMMAP:
+        if (a4 != 1 || a5 != 0)
+            return -1;
+        return kfb_mmap((int)a1, a2, a3);
+    case SYS_KMUNMAP:
+        return kfb_munmap((int)a1);
+    case SYS_KMOUSE_POLL:
+        if (!paging_user_range(a1, sizeof(mouse_event_t), 1))
+            return FAT16_ERR_INVAL;
+        return mouse_poll_event((mouse_event_t *)a1);
+    case SYS_KPOLLKEY:
+        return kbd_poll();
+    case SYS_KFBINFO:
+        if (!paging_user_range(a2, 5u * sizeof(uint32_t), 1))
+            return FAT16_ERR_INVAL;
+        return kfb_info((int)a1, (uint32_t *)a2);
+    case SYS_GUI_POST:
+        if (!paging_user_range(a1, sizeof(gui_request_t), 0))
+            return FAT16_ERR_INVAL;
+        return kgui_post((const gui_request_t *)a1);
+    case SYS_GUI_RECEIVE:
+        if (!paging_user_range(a1, sizeof(gui_request_t), 1))
+            return FAT16_ERR_INVAL;
+        return kgui_receive((gui_request_t *)a1);
+    case SYS_GUI_POST_EVENT:
+        if (!paging_user_range(a2, sizeof(gui_event_t), 0))
+            return FAT16_ERR_INVAL;
+        return kgui_post_event(a1, (const gui_event_t *)a2);
+    case SYS_GUI_POLL_EVENT:
+        if (!paging_user_range(a1, sizeof(gui_event_t), 1))
+            return FAT16_ERR_INVAL;
+        return kgui_poll_event((gui_event_t *)a1);
     default:
         return FAT16_ERR_INVAL;
     }

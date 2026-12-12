@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-qemu, image, hello, fault, chain, memory, readonly, pthread, background, devices = sys.argv[1:]
+qemu, image, hello, fault, chain, memory, readonly, pthread, background, devices, gui_client = sys.argv[1:]
 with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
     disk = os.path.join(temp, "disk.img")
     shutil.copyfile(image, disk)
@@ -18,7 +18,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                      (memory, "::MEMORY.ELF"), (readonly, "::READONLY.ELF"),
                      (pthread, "::PTHREAD.ELF"),
                      (background, "::BACKGR.ELF"),
-                     (devices, "::DEVICES.ELF")):
+                     (devices, "::DEVICES.ELF"),
+                     (gui_client, "::GUICLI.ELF")):
         subprocess.run(["mcopy", "-i", fat, src, dst], check=True)
     oversized = os.path.join(temp, "large.elf")
     with open(oversized, "wb") as out:
@@ -114,6 +115,10 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
                 raise AssertionError(f"CFS scheduler did not complete its boot demo: {marker!r}\n{boot_output[-3000:]!r}")
         command("whoami", "root\n")
         command("devices", "devices smoke test passed\n")
+        command("gui &", "[background pid ")
+        wait_output("GUI server ready; press ESC to return to shell\n")
+        command("guicli", "GUI client API requests queued\n")
+        wait_output("GUI server closed; press ESC to return to shell\n")
         command("echo framebuffer-redirect > /dev/fb0", "",
                 "cannot open output file")
         command("dd if=/HELLO.TXT of=/DDOUT.TXT bs=4 count=3",

@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "fs/fat16.h"
+#include "kernel/gui.h"
 
 /* ================================================================
  * kapi — функции ЯДРА (Ring 0) с префиксом k.
@@ -50,6 +51,17 @@ uint32_t ktotal_clusters(void);
 /* Kernel-internal bypass used only to persist filesystem security metadata. */
 int kapi_write_system_file(const char *path, const void *data, uint32_t length);
 void kapi_close_process_fds(uint32_t pid);
+
+/* GUI server owns the framebuffer mapping; expose it only after registration. */
+int kgui_server_register(void);
+int kgui_server_unregister(void);
+int32_t kfb_mmap(int fd, uint32_t length, uint32_t prot);
+int kfb_munmap(int fd);
+int kfb_info(int fd, uint32_t *info);
+int kgui_post(const gui_request_t *request);
+int kgui_receive(gui_request_t *request);
+int kgui_post_event(uint32_t target_pid, const gui_event_t *event);
+int kgui_poll_event(gui_event_t *event);
 
 /* --- Физическая память --- */
 void *kpmm_alloc(void);

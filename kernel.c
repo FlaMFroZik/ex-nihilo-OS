@@ -4,6 +4,7 @@
 #include "hal/video.h"
 #include "hal/serial.h"
 #include "hal/ata.h"
+#include "hal/mouse.h"
 #include "fs/fat16.h"
 #include "kernel/kapi.h"
 #include "kernel/syscall.h"
@@ -372,6 +373,7 @@ void kmain(void)
     pmm_init();
 
     int gfx = video_init();
+    int mouse_ready = mouse_init();
 
     clear_screen();
     layout_init();
@@ -381,6 +383,8 @@ void kmain(void)
     emit("=== ex-nihilo-OS: physical memory report ===");
     emit(gfx ? "Video: VBE linear framebuffer, 32/16/24 bpp, 8x16 ROM font"
              : "Video: VGA text mode 80x25 (VBE unavailable)");
+    emit(mouse_ready ? "Mouse: PS/2 auxiliary device ready"
+                     : "Mouse: PS/2 auxiliary device unavailable");
     emit_dec("Screen: ", video_width(), (gfx ? " px wide" : " (text cols)"));
     emit_dec("Height: ", video_height(), (gfx ? " px" : " (text rows)"));
     emit_dec("Characters per screen: ", COLS, " columns");
