@@ -55,15 +55,22 @@ static inline void gui_pixel(gui_context_t *gui, uint32_t x, uint32_t y,
 {
     if (!gui || !gui->pixels || x >= gui->width || y >= gui->height) return;
     volatile uint8_t *p = gui->pixels + y * gui->pitch + x * (gui->bpp / 8u);
-    if (gui->bpp == 32) *(volatile uint32_t *)p = rgb & 0x00FFFFFFu;
-    else if (gui->bpp == 24) {
-        p[0] = (uint8_t)rgb; p[1] = (uint8_t)(rgb >> 8);
-        p[2] = (uint8_t)(rgb >> 16);
+    if (gui->bpp == 32) {
+        volatile uint32_t *pixel = (volatile uint32_t *)p;
+        uint32_t value = rgb & 0x00FFFFFFu;
+        if (*pixel != value) *pixel = value;
+    } else if (gui->bpp == 24) {
+        uint8_t b = (uint8_t)rgb, g = (uint8_t)(rgb >> 8);
+        uint8_t r = (uint8_t)(rgb >> 16);
+        if (p[0] != b || p[1] != g || p[2] != r) {
+            p[0] = b; p[1] = g; p[2] = r;
+        }
     } else if (gui->bpp == 16) {
-        uint16_t v = (uint16_t)((((rgb >> 19) & 31u) << 11) |
-                                (((rgb >> 10) & 63u) << 5) |
-                                ((rgb >> 3) & 31u));
-        *(volatile uint16_t *)p = v;
+        uint16_t value = (uint16_t)((((rgb >> 19) & 31u) << 11) |
+                                    (((rgb >> 10) & 63u) << 5) |
+                                    ((rgb >> 3) & 31u));
+        volatile uint16_t *pixel = (volatile uint16_t *)p;
+        if (*pixel != value) *pixel = value;
     }
 }
 

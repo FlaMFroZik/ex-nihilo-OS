@@ -118,20 +118,29 @@ static void put_pixel(uint32_t x, uint32_t y, uint32_t rgb)
 
     if (bpp == 32) {
         volatile uint32_t *p = (volatile uint32_t *)(base + x * 4u);
+        uint32_t value = rgb & 0x00FFFFFFu;
 
-        *p = rgb & 0x00FFFFFFu;
+        if (*p != value) *p = value;
     } else if (bpp == 16) {
         /* 0x00RRGGBB -> 5-6-5 */
         uint32_t r = (rgb >> 16) & 0xFF;
         uint32_t g = (rgb >> 8) & 0xFF;
         uint32_t b = rgb & 0xFF;
-        uint16_t v = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        uint16_t value = (uint16_t)(((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+        volatile uint16_t *p = (volatile uint16_t *)(base + x * 2u);
 
-        *(volatile uint16_t *)(base + x * 2u) = v;
+        if (*p != value) *p = value;
     } else if (bpp == 24) {
-        base[x * 3 + 0] = (uint8_t)(rgb & 0xFF);
-        base[x * 3 + 1] = (uint8_t)((rgb >> 8) & 0xFF);
-        base[x * 3 + 2] = (uint8_t)((rgb >> 16) & 0xFF);
+        uint8_t b = (uint8_t)rgb;
+        uint8_t g = (uint8_t)(rgb >> 8);
+        uint8_t r = (uint8_t)(rgb >> 16);
+        volatile uint8_t *p = base + x * 3u;
+
+        if (p[0] != b || p[1] != g || p[2] != r) {
+            p[0] = b;
+            p[1] = g;
+            p[2] = r;
+        }
     }
 }
 
@@ -142,6 +151,32 @@ static void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h,
     for (uint32_t row = 0; row < h; row++)
         for (uint32_t col = 0; col < w; col++)
             put_pixel(x + col, y + row, rgb);
+}
+
+/* Прокрутка копирует пиксель только если значение на экране отличается. */
+static void copy_pixel_if_changed(uint32_t x, uint32_t dst_y, uint32_t src_y)
+{
+    volatile uint8_t *dst = lfb + dst_y * pitch + x * (bpp / 8u);
+    volatile const uint8_t *src = lfb + src_y * pitch + x * (bpp / 8u);
+
+    if (bpp == 32) {
+        volatile uint32_t *d = (volatile uint32_t *)dst;
+        volatile const uint32_t *s = (volatile const uint32_t *)src;
+        uint32_t value = *s;
+        if (*d != value) *d = value;
+    } else if (bpp == 16) {
+        volatile uint16_t *d = (volatile uint16_t *)dst;
+        volatile const uint16_t *s = (volatile const uint16_t *)src;
+        uint16_t value = *s;
+        if (*d != value) *d = value;
+    } else if (bpp == 24) {
+        uint8_t b = src[0], g = src[1], r = src[2];
+        if (dst[0] != b || dst[1] != g || dst[2] != r) {
+            dst[0] = b;
+            dst[1] = g;
+            dst[2] = r;
+        }
+    }
 }
 
 /* ------------------------------------------------------------------
@@ -156,9 +191,12 @@ void video_putc_color(unsigned int row, unsigned int col, char c, uint32_t fg)
     if (!graphics) {
         volatile uint8_t *cell = TEXT_MEM + (row * TEXT_COLS + col) * 2;
 
-        cell[0] = (uint8_t)c;
-        cell[1] = (fg == VIDEO_FG_GREEN) ? 0x0A :
-                  (fg == VIDEO_FG_RED)   ? 0x0C : TEXT_ATTR;
+        uint8_t ch = (uint8_t)c;
+        uint8_t attr = (fg == VIDEO_FG_GREEN) ? 0x0A :
+                       (fg == VIDEO_FG_RED)   ? 0x0C : TEXT_ATTR;
+
+        if (cell[0] != ch) cell[0] = ch;
+        if (cell[1] != attr) cell[1] = attr;
         return;
     }
 
@@ -190,27 +228,15 @@ void video_clear(void)
             for (unsigned int col = 0; col < TEXT_COLS; col++) {
                 volatile uint8_t *cell = TEXT_MEM + (row * TEXT_COLS + col) * 2;
 
-                cell[0] = ' ';
-                cell[1] = TEXT_ATTR;
+                if (cell[0] != ' ') cell[0] = ' ';
+                if (cell[1] != TEXT_ATTR) cell[1] = TEXT_ATTR;
             }
         return;
     }
 
-    /* Работаем построчно: так запись идёт в память подряд и не
-     * разбрасывается по страницам кадра. */
-    for (uint32_t y = 0; y < height; y++) {
-        volatile uint8_t *line = lfb + y * pitch;
-
-        if (bpp == 32) {
-            volatile uint32_t *p = (volatile uint32_t *)line;
-
-            for (uint32_t x = 0; x < width; x++)
-                p[x] = 0;
-        } else {
-            for (uint32_t x = 0; x < width; x++)
-                put_pixel(x, y, 0);
-        }
-    }
+    /* put_pixel сравнивает цвет с текущим содержимым LFB, поэтому очистка
+     * не отправляет повторные записи для уже чёрных пикселей. */
+    fill_rect(0, 0, width, height, 0);
 }
 
 void video_scroll(void)
@@ -221,48 +247,24 @@ void video_scroll(void)
                 volatile uint8_t *dst = TEXT_MEM + ((row - 1) * TEXT_COLS + col) * 2;
                 volatile uint8_t *src = TEXT_MEM + (row * TEXT_COLS + col) * 2;
 
-                dst[0] = src[0];
-                dst[1] = src[1];
+                if (dst[0] != src[0]) dst[0] = src[0];
+                if (dst[1] != src[1]) dst[1] = src[1];
             }
         for (unsigned int col = 0; col < TEXT_COLS; col++) {
             volatile uint8_t *cell = TEXT_MEM + ((TEXT_ROWS - 1) * TEXT_COLS + col) * 2;
 
-            cell[0] = ' ';
-            cell[1] = TEXT_ATTR;
+            if (cell[0] != ' ') cell[0] = ' ';
+            if (cell[1] != TEXT_ATTR) cell[1] = TEXT_ATTR;
         }
         return;
     }
 
-    /* Сдвиг на одну текстовую строку = 16 строк пикселей. Копируем
-     * построчно сверху вниз: двигаем вверх, поэтому источник ещё не
-     * затёрт.
-     *
-     * Копируем по 32 бита (и разворачиваем по 8 слов за итерацию):
-     * прокрутка трогает весь кадр — 3072 КБ, и побайтовое копирование
-     * здесь обошлось бы в миллионы итераций на каждую строку. */
-    uint32_t line_bytes = width * (bpp / 8);
-    uint32_t words = line_bytes / 4;
-
-    for (uint32_t y = 0; y < height - VIDEO_GLYPH_H; y++) {
-        volatile uint32_t *dst = (volatile uint32_t *)(lfb + y * pitch);
-        volatile const uint32_t *src =
-            (volatile const uint32_t *)(lfb + (y + VIDEO_GLYPH_H) * pitch);
-
-        uint32_t i = 0;
-
-        for (; i + 8 <= words; i += 8) {
-            dst[i + 0] = src[i + 0];
-            dst[i + 1] = src[i + 1];
-            dst[i + 2] = src[i + 2];
-            dst[i + 3] = src[i + 3];
-            dst[i + 4] = src[i + 4];
-            dst[i + 5] = src[i + 5];
-            dst[i + 6] = src[i + 6];
-            dst[i + 7] = src[i + 7];
-        }
-        for (; i < words; i++)
-            dst[i] = src[i];
-    }
+    /* Сдвиг на текстовую строку: источник расположен ниже назначения,
+     * поэтому обход сверху вниз сохраняет ещё не скопированные строки.
+     * Каждая запись сверяется и пропускается, если пиксель уже совпадает. */
+    for (uint32_t y = 0; y < height - VIDEO_GLYPH_H; y++)
+        for (uint32_t x = 0; x < width; x++)
+            copy_pixel_if_changed(x, y, y + VIDEO_GLYPH_H);
 
     fill_rect(0, height - VIDEO_GLYPH_H, width, VIDEO_GLYPH_H, 0);
 }
