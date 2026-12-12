@@ -87,9 +87,13 @@ static int dispatch_request(gui_context_t *gui, const gui_request_t *request)
         if (w->width < 80 || w->height < 60) { w->used = 0; return 0; }
         w->color = request->color ? request->color : 0x002D3548u;
         copy_text(w->title, request->text);
+        focused_window = (int)(w - windows);
     } else if (request->type == GUI_REQUEST_CLOSE) {
         window_t *w = find_window(request->owner_pid, request->window_id);
-        if (w) w->used = 0;
+        if (w) {
+            if (focused_window == (int)(w - windows)) focused_window = -1;
+            w->used = 0;
+        }
     } else {
         window_t *w = find_window(request->owner_pid, request->window_id);
         if (!w) return 0;
@@ -135,6 +139,7 @@ static void handle_mouse(gui_context_t *gui, const gui_mouse_event_t *event)
         w->y = wy < 30 ? 30u : (uint32_t)wy;
     } else if (left && !was_left) {
         dragging = -1;
+        focused_window = -1;
         for (int i = (int)WINDOW_LIMIT - 1; i >= 0; i--) {
             window_t *w = &windows[i];
             if (!w->used || mouse_x < w->x || mouse_x >= w->x + w->width ||
@@ -142,6 +147,10 @@ static void handle_mouse(gui_context_t *gui, const gui_mouse_event_t *event)
             focused_window = i;
             if (mouse_y < w->y + TITLE_BAR_H) {
                 if (mouse_x >= w->x + w->width - 22) {
+                    if (w->owner != 0) {
+                        gui_event_t close_event = {GUI_EVENT_CLOSE, w->id, 0, 0, 0};
+                        (void)sys_gui_post_event(w->owner, &close_event);
+                    }
                     w->used = 0;
                     focused_window = -1;
                 } else {
@@ -190,10 +199,14 @@ int prog_main(int argc, char **argv)
     int running = 1;
     int owns_console = sys_getpid() == 1;
     while (running) {
-        /* A background GUI server must not steal shell keystrokes. */
-        int key = owns_console ? gui_poll_key() : -1;
-        if (key == 27) { running = 0; continue; }
-        if (key >= 0 && focused_window >= 0) {
+        /* In the background, read the keyboard only while a client window
+         * owns focus; otherwise leave input to the shell. */
+        int focused_client = focused_window >= 0 &&
+                             windows[focused_window].used &&
+                             windows[focused_window].owner != 0;
+        int key = (owns_console || focused_client) ? gui_poll_key() : -1;
+        if (key == 27 && owns_console) { running = 0; continue; }
+        if (key >= 0 && focused_client) {
             window_t *focused = &windows[focused_window];
             if (focused->used && focused->owner != 0) {
                 gui_event_t key_event = {GUI_EVENT_KEY, focused->id, key, 0, 0};

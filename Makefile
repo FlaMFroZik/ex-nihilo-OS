@@ -93,7 +93,7 @@ $(BUILD)/c/%.o: %.c
 USER_ELFS   := $(BUILD)/shell.elf $(BUILD)/ls.elf $(BUILD)/cat.elf \
                $(BUILD)/rm.elf $(BUILD)/clear.elf $(BUILD)/uname.elf \
                $(BUILD)/whoami.elf $(BUILD)/echo.elf $(BUILD)/dd.elf \
-               $(BUILD)/gui.elf
+               $(BUILD)/gui.elf $(BUILD)/guiterm.elf
 
 $(BUILD)/%.elf: $(BUILD)/asm/programs/start.o $(BUILD)/c/programs/%.o programs/user.ld
 	$(LD) -m elf_i386 -nostdlib -T programs/user.ld -o $@ \

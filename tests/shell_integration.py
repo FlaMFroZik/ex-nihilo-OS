@@ -117,6 +117,12 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("devices", "devices smoke test passed\n")
         command("gui &", "[background pid ")
         wait_output("GUI server ready; press ESC to return to shell\n")
+        proc.stdin.write(b"guiterm\n")
+        proc.stdin.flush()
+        wait_output("GUI terminal ready; type help or exit\n")
+        proc.stdin.write(b"help\nexit\n")
+        proc.stdin.flush()
+        until_prompt()
         command("guicli", "GUI client API requests queued\n")
         wait_output("GUI server closed; press ESC to return to shell\n")
         command("echo framebuffer-redirect > /dev/fb0", "",
