@@ -11,6 +11,7 @@
 #define GUI_TEXT_MAX        64u
 #define GUI_EVENT_MOUSE     1u
 #define GUI_EVENT_KEY       2u
+#define GUI_EVENT_CLOSE     3u
 
 typedef struct {
     uint32_t type;

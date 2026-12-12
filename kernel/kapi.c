@@ -244,7 +244,8 @@ int kgui_receive(gui_request_t *request)
 int kgui_post_event(uint32_t target_pid, const gui_event_t *event)
 {
     if (gui_server_pid != sched_current_pid() || target_pid == 0 || !event ||
-        (event->type != GUI_EVENT_MOUSE && event->type != GUI_EVENT_KEY))
+        (event->type != GUI_EVENT_MOUSE && event->type != GUI_EVENT_KEY &&
+         event->type != GUI_EVENT_CLOSE))
         return -13;
     gui_event_queue_t *q = 0, *free_q = 0;
     for (unsigned int i = 0; i < GUI_EVENT_CLIENTS; i++) {
