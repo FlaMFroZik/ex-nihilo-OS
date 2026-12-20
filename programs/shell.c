@@ -9,7 +9,7 @@
  *   - кавычки '...' и "...", комментарии #
  *   - разделители команд ;, && и запуск внешней ELF через &
  *   - переменные $? и $PWD
- *   - команды: pwd, ls, cd, cat, echo [-n], clear, help, exit,
+ *   - команды: pwd, ls, cd, cat, echo [-n], clear, help, exit, exec,
  *              uname, whoami, true, false
  * ================================================================ */
 
@@ -461,6 +461,7 @@ static int cmd_help(void)
     sys_kprint("  true / false    return 0 / 1\n");
     sys_kprint("  help            show this help\n");
     sys_kprint("  exit            exit the shell\n");
+    sys_kprint("  exec <program> [args] replace shell with ELF\n");
     sys_kprint("  <program> [args]  run ELF in current directory (.ELF optional)\n");
     sys_kprint("  <program> [args] &  launch an isolated background process\n");
     sys_kprint("Syntax: quotes '...' \"...\", comments #, operators ;, &&, &\n");
@@ -469,10 +470,9 @@ static int cmd_help(void)
 
 /* FAT16 lookup is case-insensitive. Search the current directory, first by
  * the exact name and then with .ELF appended when no extension was given. */
-static int run_external(char **argv, int background)
+static int find_executable(const char *name, char *path)
 {
-    char path[PATH_MAX];
-    resolve_path(argv[0], path, PATH_MAX);
+    resolve_path(name, path, PATH_MAX);
     int fd = sys_kopen(path, FAT16_O_RDONLY);
     if (fd < 0) {
         int len = str_len(path), has_dot = 0;
@@ -483,12 +483,49 @@ static int run_external(char **argv, int background)
             fd = sys_kopen(path, FAT16_O_RDONLY);
         }
     }
-    if (fd < 0) {
+    if (fd < 0)
+        return 0;
+    sys_kclose(fd);
+    return 1;
+}
+
+static int cmd_exec(int argc, char **argv)
+{
+    if (argc < 2) {
+        sys_kprint("usage: exec <program> [args]...\n");
+        return 2;
+    }
+    if (redir_fd >= 0) {
+        sys_kprint("bash: redirection for exec is not supported\n");
+        return 1;
+    }
+
+    char path[PATH_MAX];
+    if (!find_executable(argv[1], path)) {
+        sys_kprint("exec: "); sys_kprint(argv[1]);
+        sys_kprint(": command not found\n");
+        return 127;
+    }
+
+    /* Successful SYS_KEXECVE replaces this shell image and never returns. */
+    int rc = sys_execve(path, &argv[1], 0);
+    if (rc == -8)
+        sys_kprint("exec: invalid or unsupported ELF executable\n");
+    else if (rc == -27)
+        sys_kprint("exec: executable exceeds 64 KiB\n");
+    else
+        sys_kprint("exec: could not execute program\n");
+    return 126;
+}
+
+static int run_external(char **argv, int background)
+{
+    char path[PATH_MAX];
+    if (!find_executable(argv[0], path)) {
         sys_kprint("bash: "); sys_kprint(argv[0]);
         sys_kprint(": command not found\n");
         return 127;
     }
-    sys_kclose(fd);
     if (redir_fd >= 0) {
         sys_kprint("bash: redirection for external programs is not supported\n");
         return 1;
@@ -515,7 +552,7 @@ static int is_builtin(const char *cmd)
 {
     const char *names[] = {"help", "pwd", "ls", "cd", "cat", "rm", "rmdir",
                            "echo", "clear", "uname", "whoami", "true",
-                           "false", "exit", "login", "chmod", "passwd",
+                           "false", "exit", "exec", "login", "chmod", "passwd",
                            "chown", 0};
     for (int i = 0; names[i]; i++)
         if (str_eq(cmd, names[i])) return 1;
@@ -579,6 +616,8 @@ static int run_command(int argc, char **argv, int *should_exit,
         *should_exit = 1;
         return 0;
     }
+    if (str_eq(cmd, "exec"))
+        return cmd_exec(argc, argv);
 
     return run_external(argv, background);
 }
@@ -689,6 +728,11 @@ static void eval_line(char *line, int *should_exit)
 
         if (run_next && clean_argc > 0) {
             if (redir_file) {
+                if (str_eq(argv[0], "exec")) {
+                    sys_kprint("bash: redirection for exec is not supported\n");
+                    last_status = 1;
+                    goto next_cmd;
+                }
                 if (!is_builtin(argv[0])) {
                     sys_kprint("bash: redirection for external programs is not supported\n");
                     last_status = 1;

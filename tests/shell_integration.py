@@ -162,6 +162,7 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         command("memory", "memory syscall checks passed\n")
         command("echo $?", "\n0\n")
         command("ls /", "READONLY.ELF")
+        command("ls /", "SHELLGUI.ELF")
         command("/READONLY.ELF", "readonly\n")
         command("readonly", "readonly\n")
         command("echo $?", "\n240\n")
@@ -187,6 +188,28 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
             command("/hello.elf repeat", "child: repeat\n")
         command("/hello.elf last", "child: last\n")
         command("echo $?", "\n42\n")
+        command("exec missing", "command not found")
+        command("echo $?", "\n127\n")
+
+        # exec replaces the interactive shell. The GUI shell starts its own
+        # server, handles a command from COM1, and shuts down cleanly on exit.
+        proc.stdin.write(b"exec /shellgui\n")
+        proc.stdin.flush()
+        until_marker(b"shellgui ready; press ESC or type exit to close")
+        proc.stdin.write(b"exit\n")
+        proc.stdin.flush()
+        until_marker(b"shellgui closed")
+        until_marker(b"GUI server closed; press ESC to return to shell")
+        deadline = time.monotonic() + 0.5
+        while time.monotonic() < deadline:
+            ready, _, _ = select.select([proc.stdout], [], [], 0.05)
+            if ready:
+                part = os.read(proc.stdout.fileno(), 65536)
+                if part:
+                    pending += part
+        if b"$ " in pending:
+            raise AssertionError(f"exec returned to shell prompt: {pending[-1000:]!r}")
+        print("  [ok] exec replaced the shell with shellgui")
     except Exception as exc:
         # Surface the first failing interaction and recent shell transcript as
         # a GitHub annotation; CI log downloads may be unavailable to runners.
