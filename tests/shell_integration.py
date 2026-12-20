@@ -198,8 +198,8 @@ with tempfile.TemporaryDirectory(prefix="exnihilo-shell-test-") as temp:
         until_marker(b"shellgui ready; press ESC or type exit to close")
         proc.stdin.write(b"exit\n")
         proc.stdin.flush()
-        until_marker(b"shellgui closed")
         until_marker(b"GUI server closed; press ESC to return to shell")
+        until_marker(b"shellgui closed")
         deadline = time.monotonic() + 0.5
         while time.monotonic() < deadline:
             ready, _, _ = select.select([proc.stdout], [], [], 0.05)
