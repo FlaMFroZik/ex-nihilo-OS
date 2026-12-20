@@ -509,9 +509,23 @@ static void close_terminal(void)
 {
     if (window_id != 0)
         (void)gui_window_close(window_id);
-    (void)gui_server_request_shutdown();
-    for (int i = 0; i < 4; i++)
+
+    /* The request queue may still contain redraws for the last typed line.
+     * Retry a full queue, then let the server drain the close/shutdown pair. */
+    int shutdown_queued = 0;
+    for (int attempt = 0; attempt < 32; attempt++) {
+        int rc = gui_server_request_shutdown();
+        if (rc == 0) {
+            shutdown_queued = 1;
+            break;
+        }
+        if (rc != -11) /* No registered server or another permanent error. */
+            break;
         (void)sys_pthread_yield();
+    }
+    if (shutdown_queued)
+        for (int i = 0; i < 16; i++)
+            (void)sys_pthread_yield();
 }
 
 int prog_main(int argc, char **argv)
